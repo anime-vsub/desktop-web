@@ -80,7 +80,6 @@
   </q-layout>
 
   <dialog-signin v-model="showDialogLogin" />
-  <!-- <PanelFixCSR v-model="showPanelFixCSR" /> -->
 </template>
 
 <script lang="ts" setup>
@@ -92,7 +91,6 @@ import "@fontsource/caveat"
 // =========== suth
 
 import { Http } from "client-ext-animevsub-helper"
-// import PanelFixCSR from "components/PanelFixCSR.vue"
 import ButtonNotify from "components/app/button-notify.vue"
 import semverGt from "semver/functions/gt"
 import { useAuthStore } from "stores/auth"
@@ -116,13 +114,6 @@ const showDrawer = ref(false)
 // key bind /
 
 // check for update
-// =========== panel fix CSR ===========
-// const showPanelFixCSR = ref(false)
-// useEventListener(window, "keydown", (event) => {
-//   if (event.key === "`" && event.ctrlKey) {
-//     showPanelFixCSR.value = !showPanelFixCSR.value
-//   }
-// })
 </script>
 
 <style lang="scss">

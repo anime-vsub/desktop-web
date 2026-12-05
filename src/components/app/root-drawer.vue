@@ -116,7 +116,6 @@ import { Icon } from "@iconify/vue"
 
 // =========== suth
 
-// import PanelFixCSR from "components/PanelFixCSR.vue"
 import { usePlaylistStore } from "stores/playlist"
 import { useI18n } from "vue-i18n"
 import { useRoute, useRouter } from "vue-router"
@@ -218,13 +217,6 @@ watch(
 // key bind /
 
 // check for update
-// =========== panel fix CSR ===========
-// const showPanelFixCSR = ref(false)
-// useEventListener(window, "keydown", (event) => {
-//   if (event.key === "`" && event.ctrlKey) {
-//     showPanelFixCSR.value = !showPanelFixCSR.value
-//   }
-// })
 
 const btoa = (str: string) => self.btoa(str).replace(/={2}$/, "")
 </script>
