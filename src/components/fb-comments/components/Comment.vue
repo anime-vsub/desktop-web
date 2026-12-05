@@ -301,10 +301,7 @@ const canEdit = computed(() => {
 })
 
 async function vote(type: 1 | -1) {
-  if (!authStore.isLogged) {
-    $q.notify({ message: i18n.t("vui-long-dang-nhap"), color: "warning" })
-    return
-  }
+  if (!(await authStore.requireLogin())) return
 
   // Toggle vote
   const newVote = props.comment.user_vote === type ? 0 : type

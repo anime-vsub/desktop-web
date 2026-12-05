@@ -5,6 +5,7 @@ import { useQuasar } from "quasar"
 import { AjaxNotification } from "src/apis/runs/ajax/notification"
 import { supabase } from "src/boot/supabase"
 import { post } from "src/logic/http"
+import { openLoginTab } from "src/logic/open-login-tab"
 import { syncNotifyToDb } from "src/schedule/sync-notify-to-db"
 import { shallowRef, watch } from "vue"
 
@@ -64,8 +65,8 @@ export const useNotificationStore = defineStore(
             },
             persistent: true // TODO
           }).onOk(() => {
-            authStore.logout()
-            // updateNotification()
+            authStore.deleteUser()
+            openLoginTab()
           })
 
           return

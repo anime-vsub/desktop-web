@@ -43,7 +43,7 @@
           rounded
           unelevated
           class="font-weight-normal"
-          @click="showDialogLogin = true"
+          @click="openLoginTab"
         >
           <Icon icon="fluent:person-24-regular" width="20" height="20" />
           {{ t("dang-nhap") }}
@@ -79,7 +79,6 @@
     </q-page-container>
   </q-layout>
 
-  <dialog-signin v-model="showDialogLogin" />
 </template>
 
 <script lang="ts" setup>
@@ -93,6 +92,7 @@ import "@fontsource/caveat"
 import { Http } from "client-ext-animevsub-helper"
 import ButtonNotify from "components/app/button-notify.vue"
 import semverGt from "semver/functions/gt"
+import { openLoginTab } from "src/logic/open-login-tab"
 import { useAuthStore } from "stores/auth"
 import { useI18n } from "vue-i18n"
 import { useRoute } from "vue-router"
@@ -107,7 +107,6 @@ const authStore = useAuthStore()
 
 // import QrScanner from "qr-scanner"
 
-const showDialogLogin = ref(false)
 const showDrawer = ref(false)
 
 // ============= states ===============

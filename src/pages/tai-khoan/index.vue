@@ -2,7 +2,7 @@
   <header class="fixed top-0 bg-dark-page bg-dark-page z-1000 w-full">
     <q-item
       clickable
-      @click="authStore.user ? gotoEditProfile() : (showDialogLogin = true)"
+      @click="authStore.user ? gotoEditProfile() : openLoginTab()"
     >
       <q-item-section avatar>
         <q-avatar size="55px">
@@ -34,18 +34,6 @@
       </q-item-section>
       <q-item-section side>
         <div class="flex items-center flex-nowrap">
-          <q-btn
-            v-if="authStore.isLogged"
-            dense
-            round
-            class="mr-1"
-            @click.stop="showDialogQR = true"
-          >
-            <Icon icon="fluent:qr-code-24-regular" width="25" height="25" />
-          </q-btn>
-          <q-btn dense round class="mr-1" @click.stop="startScanQR">
-            <Icon icon="fluent:scan-dash-24-regular" width="25" height="25" />
-          </q-btn>
 
           <Icon
             v-if="authStore.user"
@@ -232,97 +220,7 @@
       </q-item>
     </q-list>
   </div>
-  <!-- dialogs login -->
-  <q-dialog
-    v-model="showDialogLogin"
-    position="bottom"
-    class="children:!px-0"
-    full-width
-  >
-    <q-card class="h-[60vh] bg-dark-500">
-      <q-card-section>
-        <div class="flex justify-between">
-          <q-btn dense round />
 
-          <div class="flex-1 text-center text-subtitle1">
-            {{ t("dang-nhap-de-dong-bo-du-lieu") }}
-          </div>
-
-          <q-btn dense round icon="close" v-close-popup />
-        </div>
-      </q-card-section>
-
-      <q-card-section>
-        <form @submit.prevent="login">
-          <div>
-            <input
-              v-model="email"
-              required
-              type="email"
-              name="email"
-              class="input"
-              placeholder="E-mail"
-            />
-          </div>
-          <div class="mt-4 relative flex items-center flex-nowrap input-wrap">
-            <input
-              v-model="password"
-              required
-              :type="showPassword ? 'text' : 'password'"
-              name="password"
-              class="input"
-              placeholder="{{ t('mat-khau-moi') }}"
-            />
-            <q-btn
-              dense
-              round
-              class="mr-1"
-              @click="showPassword = !showPassword"
-            >
-              <Icon
-                v-if="showPassword"
-                icon="fluent:eye-24-regular"
-                width="22"
-                height="22"
-              />
-              <Icon v-else icon="fluent:eye-off-24-regular" />
-            </q-btn>
-          </div>
-
-          <div class="text-grey text-center mt-5 mb-4">
-            {{ t("tim-lai-mat-khau") }}
-          </div>
-
-          <q-btn
-            type="submit"
-            no-caps
-            class="bg-main w-full"
-            :disable="!email || !password"
-            >{{ t("dang-nhap") }}</q-btn
-          >
-        </form>
-      </q-card-section>
-    </q-card>
-  </q-dialog>
-
-  <!-- dialogs my QR -->
-  <q-dialog
-    v-model="showDialogQR"
-    position="bottom"
-    class="children:!px-0"
-    full-width
-  >
-    <q-card class="bg-dark-500 h-min-[500px] px-4 pb-2 pt-4">
-      <div class="text-subtitle1 text-weight-normal">{{ t("qr-cua-ban") }}</div>
-      <div class="text-grey">
-        {{ t("quet-qr-code-nay-tren-thiet-bi-khac-de-dang-nhap") }}
-      </div>
-
-      <div class="mt-5">
-        <canvas ref="qrRef" width="300" height="300" class="mx-auto" />
-      </div>
-    </q-card>
-  </q-dialog>
 </template>
 
 <script lang="ts" setup>
@@ -332,64 +230,22 @@ import Card from "components/Card.vue"
 import QImgCustom from "components/QImgCustom"
 import ScreenError from "components/ScreenError.vue"
 import SkeletonCard from "components/SkeletonCard.vue"
-import { compressToBase64 } from "lz-string"
-import QRCode from "qrcode"
-import { useQuasar } from "quasar"
 import { TuPhim } from "src/apis/runs/tu-phim"
 import { forceHttp2 } from "src/logic/forceHttp2"
+import { openLoginTab } from "src/logic/open-login-tab"
 import { parseChapName } from "src/logic/parseChapName"
 import { parseTime } from "src/logic/parseTime"
 import { useAuthStore } from "stores/auth"
 import { useHistoryStore } from "stores/history"
-import { ref, watch, watchEffect } from "vue"
+import { watch } from "vue"
 import { useI18n } from "vue-i18n"
 import { useRequest } from "vue-request"
 import { useRouter } from "vue-router"
 // import QrScanner from "qr-scanner"
 
 const { t } = useI18n()
-const showDialogLogin = ref(false)
-const showDialogQR = ref(false)
-
-const showPassword = ref(false)
-
-const email = ref("")
-const password = ref("")
-
-const $q = useQuasar()
 const authStore = useAuthStore()
 const historyStore = useHistoryStore()
-
-async function login() {
-  const loader = $q.loading.show({
-    message: t("dang-xac-thuc-vui-long-doi"),
-    boxClass: "bg-dark text-light-9",
-    spinnerColor: "main",
-    delay: Infinity
-  })
-
-  try {
-    const data = await authStore.login(email.value, password.value)
-
-    showDialogLogin.value = false
-    email.value = ""
-    password.value = ""
-    $q.notify({
-      position: "bottom-right",
-      message: t("da-dang-nhap-voi-tu-cach-_name", [data.name])
-    })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  } catch (err: any) {
-    console.error(err)
-    $q.notify({
-      position: "bottom-right",
-      message: t("dang-nhap-that-bai"),
-      caption: err.message
-    })
-  } finally {
-    loader()
-  }
-}
 
 const router = useRouter()
 
@@ -397,24 +253,6 @@ function gotoEditProfile() {
   router.push("/tai-khoan/edit-profile")
 }
 
-const qrcodeUrl = ref<string>()
-watchEffect(() => {
-  QRCode.toDataURL(
-    JSON.stringify({
-      token_name: authStore.token_name,
-      token_value: authStore.token_value,
-      user_data: authStore.user_data
-    })
-  )
-    .then((url) => (qrcodeUrl.value = url))
-    .catch((err) => {
-      $q.notify({
-        position: "bottom-right",
-        message: t("loi-khi-tao-qr-code"),
-        caption: err + ""
-      })
-    })
-})
 
 // ========== favorite =========
 const {
@@ -447,60 +285,10 @@ if (authStore.isLogged) {
 //   done()
 // }
 
-// ========== gen qr code =========
-const qrRef = ref<HTMLCanvasElement>()
-watch(qrRef, (qrRef) => {
-  if (qrRef) {
-    if (!authStore.isLogged) {
-      console.warn("you need login to make qrcode")
-      return
-    }
 
-    QRCode.toCanvas(
-      qrRef,
-      "anvs://login?token=" +
-        compressToBase64(
-          JSON.stringify({
-            token_name: authStore.token_name,
-            token_value: authStore.token_value,
-            user_data: authStore.user_data
-          })
-        )
-    )
-  }
-})
-
-// ========== scan qr code ==========
-function startScanQR() {
-  $q.notify({
-    message: t("quet-qr-hien-dang-bao-tri")
-  })
-}
 </script>
 
 <style lang="scss" scoped>
-.input {
-  border: none;
-  outline: none;
-  border-bottom: 1px solid;
-  @apply bg-transparent w-full py-[14px] px-2 border-dark-50 block;
-
-  &:focus,
-  &:focus-visible {
-    // all: initial !important;
-    box-shadow: none;
-  }
-}
-
-.input-wrap {
-  border-bottom: 1px solid;
-  @apply border-dark-50;
-
-  .input {
-    border: none;
-  }
-}
-
 .card-wrap {
   $offset: 0.1;
   display: inline-block;

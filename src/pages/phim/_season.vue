@@ -1502,13 +1502,7 @@ watch(
 )
 
 async function toggleFollow() {
-  if (!authStore.isLogged) {
-    $q.notify({
-      position: "bottom-right",
-      message: t("hay-dang-nhap-truoc-de-theo-doi")
-    })
-    return
-  }
+  if (!(await authStore.requireLogin())) return
 
   followed.value = !followed.value
   // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
