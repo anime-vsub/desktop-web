@@ -1,7 +1,19 @@
 import type { GetOption } from "client-ext-animevsub-helper"
 import { Http } from "client-ext-animevsub-helper"
 import { i18n } from "src/boot/i18n"
-import { C_URL } from "src/constants"
+import { C_URL, refreshHostCurl } from "src/constants"
+
+import { redirectOldDomainCDN } from "./redirectOldDomainCDN"
+
+let hostRefreshPromise: Promise<boolean> | null = null
+
+function ensureHostRefresh(): Promise<boolean> {
+  // Awaited by the first request so it never goes out to a stale host
+  // from a previous session's cache; refreshHostCurl reloads the page
+  // itself when the host actually changed.
+  hostRefreshPromise ??= refreshHostCurl()
+  return hostRefreshPromise
+}
 
 const noExt = () =>
   Promise.reject(
@@ -19,13 +31,16 @@ async function httpGet(
   url: string | GetOption,
   headers?: Record<string, string>
 ) {
+  await ensureHostRefresh()
   console.log("get: ", url)
 
   const response = await Http.get(
     typeof url === "object"
-      ? url
+      ? { ...url, url: redirectOldDomainCDN(url.url) }
       : {
-          url: url.includes("://") ? url : C_URL + url + "#animevsub-vsub",
+          url: url.includes("://")
+            ? redirectOldDomainCDN(url)
+            : C_URL + url + "#animevsub-vsub",
           headers
         }
   ).then((response) => {
@@ -48,6 +63,7 @@ async function httpPost(
   data: Record<string, number | string | boolean>,
   headers?: Record<string, string>
 ) {
+  await ensureHostRefresh()
   console.log("post: ", {
     url: C_URL + url,
     data,

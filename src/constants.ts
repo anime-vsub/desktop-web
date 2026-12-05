@@ -47,10 +47,90 @@ export const HOST_CURL = [
   .map((val) => String.fromCharCode(val))
   .join("")
 // @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end// @end
-export const C_URL =
-  [104, 116, 116, 112, 115, 58, 47, 47]
-    .map((val) => String.fromCharCode(val))
-    .join("") + HOST_CURL
+const HTTPS_PREFIX = [104, 116, 116, 112, 115, 58, 47, 47]
+  .map((val) => String.fromCharCode(val))
+  .join("")
+
+// Dynamic host resolution, mirroring api_hidden's dynamicHost: the
+// persisted host wins over the compiled-in fallback, and
+// refreshHostCurl() adopts whatever transform.json advertises.
+const DYNAMIC_HOST_KEY = "dynamic_host"
+
+function isValidHostCurl(host: string): boolean {
+  return (
+    /^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/i.test(host) &&
+    host.toLowerCase().includes("animevietsub.")
+  )
+}
+
+function loadCachedHostCurl(): string {
+  try {
+    const cached = localStorage.getItem(DYNAMIC_HOST_KEY)
+    return cached && isValidHostCurl(cached) ? cached : HOST_CURL
+  } catch {
+    return HOST_CURL
+  }
+}
+
+let currentHostCurl = loadCachedHostCurl()
+
+export function getHostCurl(): string {
+  return currentHostCurl
+}
+
+export let C_URL = HTTPS_PREFIX + currentHostCurl
+
+export function setHostCurl(host: string): boolean {
+  const normalized = host.trim().toLowerCase()
+  if (!isValidHostCurl(normalized) || normalized === currentHostCurl) {
+    return false
+  }
+
+  currentHostCurl = normalized
+  C_URL = HTTPS_PREFIX + normalized
+  try {
+    localStorage.setItem(DYNAMIC_HOST_KEY, normalized)
+  } catch {
+    // Storage unavailable; the in-memory host above still applies.
+  }
+  return true
+}
+
+const TRANSFORM_URL =
+  "https://raw.githubusercontent.com/animevsubtv/data-animevsub-ext/master/transform.json"
+
+export async function refreshHostCurl(): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const controller = new AbortController()
+    timer = setTimeout(() => controller.abort(), 5_000)
+    const response = await fetch(TRANSFORM_URL, {
+      cache: "no-cache",
+      signal: controller.signal
+    })
+    if (!response.ok) return false
+
+    const transform = (await response.json()) as { host?: string }
+    const changed = transform.host ? setHostCurl(transform.host) : false
+
+    if (changed) {
+      // Requests already in flight went to the dead host and may hang
+      // until the network timeout; reload once so everything re-resolves
+      // against the new host instead of waiting for manual refresh.
+      try {
+        window.location.reload()
+      } catch {
+        // Non-browser environment (tests): the in-memory host above
+        // has already been updated.
+      }
+    }
+    return changed
+  } catch {
+    return false
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
 
 export const API_SK = process.env.API_SK
 export const WARN = console.warn.bind(console)
