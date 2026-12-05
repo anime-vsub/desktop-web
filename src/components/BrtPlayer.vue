@@ -2058,8 +2058,13 @@ function remount(resetCurrentTime?: boolean, noDestroy = false) {
         workerPath: workerHls,
         progressive: true,
         fetchSetup(context, initParams) {
-          context.url += "#animevsub-vsub" + offEnds
-          return new Request(context.url, initParams)
+          // Do not mutate context.url: hls.js keys key-loader state by
+          // the original context URL, and the suffix is only needed on
+          // the wire (for the DNR hash rules), not in the context.
+          return new Request(
+            context.url + "#animevsub-vsub" + offEnds,
+            initParams
+          )
         }
       },
       settingsStore.player.preResolve !== 0 &&

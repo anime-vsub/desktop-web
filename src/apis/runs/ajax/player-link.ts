@@ -1,9 +1,8 @@
-/* eslint-disable camelcase */
+ 
 import { decryptM3u8, init } from "src/logic/decrypt-hls-animevsub"
+import { resolvePlayerPlaylist } from "src/logic/decrypt-player"
 import { getQualityByLabel } from "src/logic/get-quality-by-label"
 import { post } from "src/logic/http"
-import newDhaInit, { get_m3u8_content } from "src/logic/new-dha/pkg/new_dha"
-import newDhaWasmUrl from "src/logic/new-dha/pkg/new_dha_bg.wasm?url"
 // import { post } from "src/logic/http"
 
 const addProtocolUrl = (file: string) =>
@@ -70,11 +69,10 @@ export function PlayerLink(config: {
           })
 
         if (config.playTech === "iframe") {
-          await newDhaInit(newDhaWasmUrl)
           config.link = [
             {
               file: `data:application/vnd.apple.mpegurl;base64,${btoa(
-                await get_m3u8_content(config.link as string)
+                await resolvePlayerPlaylist(config.link as string)
               )}`,
               label: "HD",
               preload: "auto",

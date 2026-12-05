@@ -7,8 +7,7 @@ import type {
   LoaderResponse
 } from "hls.js"
 import Hls from "hls.js"
-// eslint-disable-next-line camelcase
-import { decrypt_segment } from "src/logic/new-dha/pkg/new_dha"
+import { decryptSegmentUrl } from "src/logic/decrypt-player"
 
 function getRequestParameters(
   context: LoaderContext,
@@ -39,6 +38,45 @@ function getByteRangeLength(byteRangeHeader: string): number | undefined {
   if (result) {
     return parseInt(result[2]) - parseInt(result[1]) + 1
   }
+}
+
+// Segment URLs may be placeholders (/hls/{id}.ts?e=...&i=...) that only
+// decrypt to the real media URL; the "#animevsub-vsub..." fragment added
+// by BrtPlayer's fetchSetup must be preserved for the DNR CORS rules.
+async function resolveSegmentUrl(url: string): Promise<string> {
+  const hashIndex = url.indexOf("#")
+  // The DNR CORS rules key on this fragment suffix; BrtPlayer's
+  // fetchSetup no longer mutates context.url, so add it here.
+  const hash =
+    hashIndex >= 0 ? url.slice(hashIndex) : "#animevsub-vsub_extra"
+  const base = hashIndex >= 0 ? url.slice(0, hashIndex) : url
+  try {
+    const decrypted = await decryptSegmentUrl(base)
+    return (
+      (decrypted.startsWith("http")
+        ? decrypted
+        : new URL(decrypted, base).href) + hash
+    )
+  } catch {
+    return url
+  }
+}
+
+// Servers sometimes ignore the playlist's BYTERANGE offset and return
+// the whole PNG-wrapped segment; drop the 128-byte PNG header then.
+// Mirrors trimSegmentHeader in the Android app's api_hidden.
+function trimPngWrapper(buf: ArrayBuffer): ArrayBuffer {
+  const bytes = new Uint8Array(buf)
+  if (
+    bytes.length > 128 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return buf.slice(128)
+  }
+  return buf
 }
 
 function getContentLength(headers: Headers): number | undefined {
@@ -108,13 +146,8 @@ export class HlsPatched extends Hls {
         }, config.timeout)
 
         const now = performance.now()
-        decrypt_segment(context.url)
-          .then((decryptedUrl) => {
-            const resolvedUrl = decryptedUrl.startsWith("http")
-              ? decryptedUrl
-              : new URL(decryptedUrl, context.url).href
-            return fetch(new Request(resolvedUrl, initParams))
-          })
+        resolveSegmentUrl(context.url)
+          .then((resolvedUrl) => fetch(new Request(resolvedUrl, initParams)))
           .then((response: Response): Promise<string | ArrayBuffer> => {
             this.response = this.loader = response
 
@@ -155,12 +188,12 @@ export class HlsPatched extends Hls {
             let data: any
 
             if (isArrayBuffer) {
-              data = response.arrayBuffer()
-            }
-            if (context.responseType === "json") {
+              data = response.arrayBuffer().then(trimPngWrapper)
+            } else if (context.responseType === "json") {
               data = response.json()
+            } else {
+              data = response.text()
             }
-            data = response.text()
 
             return data
           })
