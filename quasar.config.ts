@@ -297,7 +297,10 @@ export default configure(function (/* ctx */) {
         cfg.globIgnores.push(
           "_redirects",
           "_headers",
-          "google7b3e7893e059da35.html"
+          "google7b3e7893e059da35.html",
+          // avs-core wasm is fetched on demand at playback time,
+          // not precached with the app shell
+          "avs-core/*.wasm"
         )
       }
       // extendManifestJson (json) {}

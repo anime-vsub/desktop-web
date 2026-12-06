@@ -1,3 +1,6 @@
 [submodule "src/logic/new-dha"]
     path = src/logic/new-dha
     url = https://github.com/anime-vsub/new-dha.git
+[submodule "src/logic/avs-core"]
+	path = src/logic/avs-core
+	url = https://github.com/anime-vsub/avs-core.git

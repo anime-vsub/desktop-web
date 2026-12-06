@@ -1,35 +1,35 @@
-import { describe, expect, test } from "vitest"
+import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 
-import { descrambleContent, extractPv } from "./decrypt-player"
+import { beforeAll, describe, expect, test } from "vitest"
 
-describe("extractPv", () => {
-  test("runs the inline script against a parsed DOM", () => {
-    const html = [
-      "<html><body><script>",
-      "var A=document.createElement('div');",
-      "A.innerHTML='<span data-x=\"1\"></span><span data-x=\"2\"></span><u></u>';",
-      "var s1=973962,s2=267012;",
-      "s2=(s2+s1*((A.querySelectorAll('[data-x]').length)+1))%999983;",
-      "s1=(s1*98756+(A.getElementsByTagName('u').length)+281)%1000003;",
-      "window._avsPv=s1.toString(36)+'.'+s2.toString(36);",
-      "</script></body></html>"
-    ].join("")
+import {
+  decryptSegmentUrlWasm,
+  descrambleContent,
+  evalPv,
+  extractAvsKw,
+  initAvsCore,
+  makeSegProof,
+  segKeyId,
+  unwrapSegKey
+} from "./avs-wasm"
 
-    expect(extractPv(html)).toBe("6hsq.41sl")
-  })
+const fixture = (name: string) =>
+  readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "avs-core/tests/fixtures",
+      name
+    ),
+    "utf8"
+  )
 
-  test("returns empty string when no pv script exists", () => {
-    expect(extractPv("<html><body>no player</body></html>")).toBe("")
-  })
+beforeAll(async () => {
+  await expect(initAvsCore("http://localhost:3000")).resolves.toBe(true)
+}, 60_000)
 
-  test("accepts a precomputed pv assignment", () => {
-    expect(extractPv('<script>window._avsPv = "abc.123"</script>')).toBe(
-      "abc.123"
-    )
-  })
-})
-
-describe("descrambleContent", () => {
+describe("descrambleContent (avs-core)", () => {
   test("seed is parseInt(etag, 16) prefix like JS", () => {
     expect(
       descrambleContent(
@@ -52,5 +52,65 @@ describe("descrambleContent", () => {
     expect(descrambleContent("0123456789abcdef", "0xABCDEFGH")).toBe(
       "20fc536487e1a9bd"
     )
+  })
+})
+
+describe("decryptSegmentUrl (avs-core)", () => {
+  const url =
+    "https://stream.googleapiscdn.com/hls/0123456789abcdef01234567.ts?e=xC81NfYYQ1b0hG0QKdopkwkP1IhEkhzAhvsSl028nXMN_m5JYb9aP-PBgN46WxMEfzuXjPbS&i=7&token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhdnMtdXNlciIsImp0aSI6InhzeDN4c3hzeGx4b3hueC14a3hleHl4LXhveGR4ZHhjeGh4YXhyeHN4LXh0eGV4c3h0In0.sig"
+
+  test("decodes the placeholder URL (WebCrypto-generated vector)", () => {
+    expect(decryptSegmentUrlWasm(url)).toBe(
+      "https://lh3.googleusercontent.com/example-segment-file"
+    )
+  })
+
+  test("non-placeholder URLs pass through unchanged", () => {
+    const plain = "https://example.com/seg.ts?x=1"
+    expect(decryptSegmentUrlWasm(plain)).toBe(plain)
+  })
+})
+
+describe("evalPv (avs-core Boa+Taffy)", () => {
+  test("pv1 fixture (non-layout script)", () => {
+    const result = evalPv(fixture("pv1.html"), "")
+    expect(result?.pv).toBe(fixture("pv1.expected").trim())
+  })
+
+  test("pv4 fixture (layout script with token transform)", () => {
+    const result = evalPv(fixture("pv4.html"), fixture("pv4.token").trim())
+    expect(result?.pv).toBe(fixture("pv4.expected").trim())
+    expect(result?.sk).toBe(fixture("pv4-sk.expected").trim())
+  })
+
+  test("extracts the per-page _avsKw for seg-key proofs", () => {
+    expect(extractAvsKw('<script>window._avsKw = "94aa27674bca6f28"</script>')).toBe(
+      "94aa27674bca6f28"
+    )
+    expect(extractAvsKw("<script>1</script>")).toBeUndefined()
+  })
+})
+
+describe("seg-key proof helpers (avs-core)", () => {
+  test("segKeyId follows the loader regex", () => {
+    expect(
+      segKeyId(
+        "https://stream.googleapiscdn.com/seg-key/YgYSmRs2IVwEA8GNAAD0OncPghvlspmf?v=abc&w=1&token=x"
+      )
+    ).toBe("YgYSmRs2IVwEA8GNAAD0OncPghvlspmf")
+    expect(segKeyId("https://x/seg-key/short?v=1")).toBeUndefined()
+  })
+
+  test("proof format and plain 16-byte unwrap passthrough", () => {
+    const kw = new TextEncoder().encode("94aa27674bca6f28d4a9e5fe1b33536e")
+    const segId = "YgYSmRs2IVwEA8GNAAD0OncPghvlspmf"
+    const nonce = Uint8Array.from({ length: 16 }, (_, i) => i)
+    const proof = makeSegProof(kw, segId, nonce)
+    const [half1, half2] = proof.split(".")
+    expect(half1).toHaveLength(22)
+    expect(half2).toHaveLength(16)
+
+    const key = Uint8Array.from({ length: 16 }, (_, i) => 0xa0 + i)
+    expect(unwrapSegKey(kw, segId, half1 ?? "", key)).toEqual(key)
   })
 })

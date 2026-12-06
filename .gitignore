@@ -41,3 +41,9 @@ build
 /components.d.ts
 
 .env
+
+# avs-core WASM build artifacts (scripts/build-avs-wasm.mjs)
+/src/logic/avs-core-pkg/
+src/logic/avs-secret.ts
+/public/avs-core/
+.avs-wasmx-*/
