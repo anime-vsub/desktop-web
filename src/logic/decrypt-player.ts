@@ -82,23 +82,27 @@ async function fetchSegKeyBytes(
   const unwrap = (resp: Uint8Array) =>
     unwrapSegKey(kwBytes, segId, half1, resp) ?? null
 
-  // Primary: extension background/tab fetch (no CORS preflight).
-  try {
-    const res = await fetchViaExtension(uri, {
-      forceTab: true,
-      headers,
-      responseType: "arraybuffer"
-    })
-    if (res.status >= 200 && res.status < 300) {
-      const bytes =
-        res.data instanceof ArrayBuffer
-          ? new Uint8Array(res.data)
-          : new TextEncoder().encode(res.data as string)
-      const key = unwrap(bytes)
-      if (key) return key
+  // Primary: extension fetch (no CORS preflight). Background first
+  // (fast, no tab churn); the tab transport is the fallback for
+  // responses that only accept navigation-like requests.
+  for (const forceTab of [false, true]) {
+    try {
+      const res = await fetchViaExtension(uri, {
+        forceTab,
+        headers,
+        responseType: "arraybuffer"
+      })
+      if (res.status >= 200 && res.status < 300) {
+        const bytes =
+          res.data instanceof ArrayBuffer
+            ? new Uint8Array(res.data)
+            : new TextEncoder().encode(res.data as string)
+        const key = unwrap(bytes)
+        if (key) return key
+      }
+    } catch {
+      // Try the next transport.
     }
-  } catch {
-    // Fall through to the direct fetch below.
   }
 
   // Fallback: plain fetch with the proof header (may hit CORS).
@@ -217,22 +221,30 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
   ].map((match) => match[1] ?? "")
   const streamKeyUris = keyUris.filter((uri) => segKeyId(uri))
   if (streamKeyUris.length > 0 && kw) {
-    for (const [index, uri] of streamKeyUris.entries()) {
-      const cacheKey = `${id}:${index}`
-      let blobUrl = SEG_KEY_BLOB_CACHE.get(cacheKey)
-      if (!blobUrl) {
-        const keyBytes = await fetchSegKeyBytes(uri, kw, origin)
-        if (keyBytes && keyBytes.length === 16) {
-          blobUrl = URL.createObjectURL(
-            new Blob([keyBytes.buffer as ArrayBuffer], {
-              type: "application/octet-stream"
-            })
-          )
-          SEG_KEY_BLOB_CACHE.set(cacheKey, blobUrl)
+    // Fetch key groups concurrently; each still maps back to its
+    // playlist position for the cache key and URI replacement.
+    const blobUrls = await Promise.all(
+      streamKeyUris.map(async (uri, index) => {
+        const cacheKey = `${id}:${index}`
+        let blobUrl = SEG_KEY_BLOB_CACHE.get(cacheKey)
+        if (!blobUrl) {
+          const keyBytes = await fetchSegKeyBytes(uri, kw, origin)
+          if (keyBytes && keyBytes.length === 16) {
+            blobUrl = URL.createObjectURL(
+              new Blob([keyBytes.buffer as ArrayBuffer], {
+                type: "application/octet-stream"
+              })
+            )
+            SEG_KEY_BLOB_CACHE.set(cacheKey, blobUrl)
+          }
         }
-      }
+        return blobUrl
+      })
+    )
+    streamKeyUris.forEach((uri, index) => {
+      const blobUrl = blobUrls[index]
       if (blobUrl) decrypted = decrypted.split(uri).join(blobUrl)
-    }
+    })
   }
 
   return decrypted

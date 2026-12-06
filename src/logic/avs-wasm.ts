@@ -64,9 +64,12 @@ async function loadWasmBytes(): Promise<Uint8Array | ArrayBuffer> {
       path.join(process.cwd(), "public/avs-core/avs_core_bg.wasm")
     )
   }
-  const base =
-    (import.meta.env.BASE_URL as string | undefined) ?? window.location.origin
-  const url = new URL("avs-core/avs_core_bg.wasm", base.endsWith("/") ? base : `${base}/`)
+  const basePath =
+    (import.meta.env.BASE_URL as string | undefined) ?? "/"
+  const url = new URL(
+    "avs-core/avs_core_bg.wasm",
+    new URL(basePath, window.location.origin)
+  )
   const response = await fetch(url)
   if (!response.ok) throw new Error(`avs-core wasm fetch failed: ${response.status}`)
   return response.arrayBuffer()
