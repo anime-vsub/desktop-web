@@ -84,8 +84,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          # semantic-release (latest) needs Node >= 22.
-          node-version: 24
+          # semantic-release (latest) needs Node >= 26.13; lts/* tracks it.
+          node-version: "lts/*"
 
       - uses: oven-sh/setup-bun@v2
         with:
