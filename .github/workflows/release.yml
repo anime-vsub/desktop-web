@@ -112,7 +112,7 @@ jobs:
 
       - name: Install semantic-release dependencies
         run: |
-          npm install -D semantic-release \
+          bun add -d semantic-release \
             @semantic-release/changelog \
             @semantic-release/git \
             @semantic-release/github \
@@ -136,7 +136,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.PAT_TOKEN }}
           GH_TOKEN: ${{ secrets.PAT_TOKEN }}
-        run: npx semantic-release
+        run: bunx semantic-release
 
       - name: Release
         run: |
