@@ -53,6 +53,39 @@ async function fetchViaExtension(
   }
 }
 
+/**
+ * Tab-backed fetches can fail transiently when the origin tab lands
+ * on a browser error page (origin 5xx: the extension surfaces
+ * Chrome's "Frame with ID 0 is showing error page"). One retry with
+ * a fresh tab usually clears it.
+ */
+async function fetchViaExtensionRetry(
+  url: string,
+  options: {
+    forceTab?: boolean
+    headers?: Record<string, string>
+    responseType?: "text" | "arraybuffer"
+  } = {}
+): Promise<{ data: string | ArrayBuffer; headers: Record<string, string>; status: number }> {
+  try {
+    return await fetchViaExtension(url, options)
+  } catch (error) {
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    return fetchViaExtension(url, options).catch(() => {
+      throw error
+    })
+  }
+}
+
+// X-Client-Env fingerprint (`_avsProbe.envHash`) harvested from the
+// player tab by the extension: chunk segment requests must carry it
+// or the origin answers 403 "Missing segment token".
+let clientEnvHash: string | null = null
+
+export function getClientEnvHash(): string | null {
+  return clientEnvHash
+}
+
 // Unwrapped seg-keys by playlist id + key-group index (seg-key ids
 // change per session while the key bytes are stable per file/group,
 // same cache key as the Android app). Values are blob: URLs handed
@@ -123,7 +156,7 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
   // Fetch inside a real tab on the player origin: the pv/token pair
   // is bound to that session, and a background fetch (different
   // Sec-Fetch metadata) gets "Invalid session" back.
-  const { data: htmlRaw, status, headers } = await fetchViaExtension(playerUrl, {
+  const { data: htmlRaw, status, headers } = await fetchViaExtensionRetry(playerUrl, {
     forceTab: true
   })
   const html = htmlRaw as string
@@ -154,17 +187,34 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
     const evaluated = evalPv(html, rawAvsSk)
     pv = evaluated?.pv
     transformedSk = evaluated?.sk
-  } catch {
-    // Fall back to the extension-harvested headers below.
+    console.log(
+      "[avs] evalPv:",
+      evaluated,
+      "htmlLen:",
+      html.length,
+      "hasPvScript:",
+      html.includes("_avsPv"),
+      "harvestedPv:",
+      headers["x-avs-pv"] ?? null,
+      "harvestedSk:",
+      headers["x-avs-sk"] ? "<present>" : null
+    )
+  } catch (error) {
+    console.warn("[avs] evalPv threw, falling back to harvested headers:", error)
   }
   pv ??= headers["x-avs-pv"] || undefined
   if (!pv) throw new Error("player fetch failed: không sinh được tham số pv")
+  if (headers["x-client-env"]) clientEnvHash = headers["x-client-env"]
 
+  // Prefer the kw harvested from the anchor tab's page globals:
+  // the server rotates _avsKw on every HTML response, so the value
+  // in the fetched HTML may not match the session the playlist
+  // (and its seg-key URIs) was issued to.
   const kw = (() => {
     try {
-      return extractAvsKw(html)
+      return headers["x-avs-kw"] || extractAvsKw(html)
     } catch {
-      return undefined
+      return headers["x-avs-kw"]
     }
   })()
 
@@ -178,13 +228,20 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
 
   const playlistUrl = urlPlaylist.toString()
   const { data: bodyRaw, headers: plHeaders, status: plStatus } =
-    await fetchViaExtension(playlistUrl, { forceTab: true })
+    await fetchViaExtensionRetry(playlistUrl, {
+      forceTab: true,
+      // Bind the playlist session to the fingerprint env: chunk
+      // segment tokens are only issued to env-bound sessions.
+      headers: clientEnvHash ? { "X-Client-Env": clientEnvHash } : undefined
+    })
   const body = bodyRaw as string
   if (plStatus < 200 || plStatus >= 300) {
     throw new Error(
       `playlist fetch failed: ${plStatus} cf-mitigated=${plHeaders["cf-mitigated"] ?? ""} ${body.slice(0, 200)}`
     )
   }
+
+  if (plHeaders["x-client-env"]) clientEnvHash = plHeaders["x-client-env"]
 
   const envelope = plHeaders["x-envelope"] ?? ""
   let stag: string, etag: string, envId: string, custom: string

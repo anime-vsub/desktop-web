@@ -1,3 +1,5 @@
+import type { GetOption } from "client-ext-animevsub-helper"
+import { Http } from "client-ext-animevsub-helper"
 import type {
   HlsConfig,
   LoaderCallbacks,
@@ -7,7 +9,7 @@ import type {
   LoaderResponse
 } from "hls.js"
 import Hls from "hls.js"
-import { decryptSegmentUrl } from "src/logic/decrypt-player"
+import { decryptSegmentUrl, getClientEnvHash } from "src/logic/decrypt-player"
 
 function getRequestParameters(
   context: LoaderContext,
@@ -27,6 +29,7 @@ function getRequestParameters(
       "bytes=" + context.rangeStart + "-" + String(context.rangeEnd - 1)
     )
   }
+
 
   return initParams
 }
@@ -147,7 +150,47 @@ export class HlsPatched extends Hls {
 
         const now = performance.now()
         resolveSegmentUrl(context.url)
-          .then((resolvedUrl) => fetch(new Request(resolvedUrl, initParams)))
+          .then(async (resolvedUrl) => {
+            // Chunk segments require the fingerprint env header
+            // bound at playlist time. Sending it cross-origin from
+            // the app origin triggers a preflight the origin
+            // rejects, so fetch CDN segments through the extension
+            // tab (same-origin there, no preflight) and fall back
+            // to a direct fetch on any extension failure.
+            let isCdn = false
+            try {
+              isCdn = new URL(resolvedUrl).hostname.endsWith(
+                "googleapiscdn.com"
+              )
+            } catch {
+              isCdn = false
+            }
+            if (!isCdn) return fetch(new Request(resolvedUrl, initParams))
+            try {
+              const headers: Record<string, string> = {}
+              initParams.headers.forEach((value, key) => {
+                headers[key] = value
+              })
+              const env = getClientEnvHash()
+              if (env) headers["X-Client-Env"] = env
+              const res = await Http.get({
+                url: resolvedUrl,
+                forceTab: true,
+                responseType: "arraybuffer",
+                headers
+              } as GetOption)
+              const body =
+                res.data instanceof ArrayBuffer
+                  ? res.data
+                  : (new TextEncoder().encode(String(res.data)).buffer as ArrayBuffer)
+              return new Response(body, {
+                status: res.status,
+                headers: res.headers
+              })
+            } catch {
+              return fetch(new Request(resolvedUrl, initParams))
+            }
+          })
           .then((response: Response): Promise<string | ArrayBuffer> => {
             this.response = this.loader = response
 
