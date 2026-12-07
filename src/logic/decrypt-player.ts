@@ -1,5 +1,11 @@
 import type { GetOption } from "client-ext-animevsub-helper"
 import { Http } from "client-ext-animevsub-helper"
+import {
+  del as idbDel,
+  entries as idbEntries,
+  get as idbGet,
+  set as idbSet
+} from "idb-keyval"
 
 import {
   decryptPlaylistText,
@@ -160,9 +166,161 @@ async function fetchSegKeyBytes(
   }
 }
 
+// Decrypted-playlist cache (IndexedDB via idb-keyval, per player
+// file id): stores the envelope-decrypted text (seg-key URIs
+// still original, segment placeholders decrypt locally per
+// segment) plus the kw that issued them, so a later play of the
+// same file skips the player fetch, pv evaluation and envelope
+// decryption. Entries live for 60 days; an expired seg-key token
+// inside a cached playlist self-invalidates on use (key fetch
+// fails, entry dropped, full flow reruns).
+const PLAYLIST_CACHE_PREFIX = "avs-playlist-v1:"
+const PLAYLIST_CACHE_MAX = 20
+const PLAYLIST_CACHE_TTL_MS = 60 * 24 * 60 * 60 * 1000
+
+interface CachedPlaylist {
+  kw: string
+  text: string
+  exp: number
+  ts: number
+}
+
+async function readCachedPlaylist(
+  id: string
+): Promise<CachedPlaylist | null> {
+  try {
+    const entry = (await idbGet(
+      PLAYLIST_CACHE_PREFIX + id
+    )) as CachedPlaylist | undefined
+    if (!entry?.text) return null
+    if (entry.exp <= Date.now()) {
+      await idbDel(PLAYLIST_CACHE_PREFIX + id)
+      return null
+    }
+    return entry
+  } catch {
+    return null
+  }
+}
+
+async function writeCachedPlaylist(
+  id: string,
+  kw: string,
+  text: string
+): Promise<void> {
+  try {
+    const entry: CachedPlaylist = {
+      kw,
+      text,
+      exp: Date.now() + PLAYLIST_CACHE_TTL_MS,
+      ts: Date.now()
+    }
+    await idbSet(PLAYLIST_CACHE_PREFIX + id, entry)
+    // Prune oldest entries beyond the cap.
+    const mine = (await idbEntries()).filter(([key]) =>
+      String(key).startsWith(PLAYLIST_CACHE_PREFIX)
+    )
+    if (mine.length > PLAYLIST_CACHE_MAX) {
+      const stamped = mine
+        .map(([key, value]) => ({
+          key: String(key),
+          ts: (value as CachedPlaylist)?.ts ?? 0
+        }))
+        .sort((a, b) => a.ts - b.ts)
+      for (const { key } of stamped.slice(
+        0,
+        mine.length - PLAYLIST_CACHE_MAX
+      )) {
+        await idbDel(key)
+      }
+    }
+  } catch {
+    // Cache is best-effort (quota/private mode); playback still works.
+  }
+}
+
+async function deleteCachedPlaylist(id: string): Promise<void> {
+  try {
+    await idbDel(PLAYLIST_CACHE_PREFIX + id)
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+/**
+ * Resolve seg-key URIs in a decrypted playlist to blob URLs:
+ * fetch each key with its proof, unwrap it, and point the
+ * playlist at a blob so hls.js never has to send the proof
+ * header itself. `allResolved` is false when any key failed.
+ */
+async function replaceSegKeyUris(
+  text: string,
+  kw: string | undefined,
+  origin: string,
+  id: string
+): Promise<{ text: string; allResolved: boolean }> {
+  const keyUris = [
+    ...text.matchAll(/#EXT-X-KEY:[^\n]*URI="([^"]+)"/g)
+  ].map((match) => match[1] ?? "")
+  const streamKeyUris = keyUris.filter((uri) => segKeyId(uri))
+  if (streamKeyUris.length === 0) return { text, allResolved: true }
+  if (!kw) return { text, allResolved: false }
+  // Fetch key groups concurrently; each still maps back to its
+  // playlist position for the blob cache key and URI replacement.
+  const blobUrls = await Promise.all(
+    streamKeyUris.map(async (uri, index) => {
+      const cacheKey = `${id}:${index}`
+      let blobUrl = SEG_KEY_BLOB_CACHE.get(cacheKey)
+      if (!blobUrl) {
+        const keyBytes = await fetchSegKeyBytes(uri, kw, origin)
+        if (keyBytes && keyBytes.length === 16) {
+          blobUrl = URL.createObjectURL(
+            new Blob([keyBytes.buffer as ArrayBuffer], {
+              type: "application/octet-stream"
+            })
+          )
+          SEG_KEY_BLOB_CACHE.set(cacheKey, blobUrl)
+        }
+      }
+      return blobUrl
+    })
+  )
+  let out = text
+  let allResolved = true
+  streamKeyUris.forEach((uri, index) => {
+    const blobUrl = blobUrls[index]
+    if (blobUrl) {
+      out = out.split(uri).join(blobUrl)
+    } else {
+      allResolved = false
+    }
+  })
+  return { text: out, allResolved }
+}
+
 export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> {
   if (!(await initAvsCore())) {
     throw new Error("avs-core unlock failed")
+  }
+
+  // Fast path: decrypted playlist cached per player file id (the
+  // id is the last path segment of the player URL). Only seg-key
+  // resolution runs; if any key fails (expired token), drop the
+  // entry and fall through to the full flow below.
+  const urlFileId =
+    new URL(playerUrl).pathname.split("/").filter(Boolean).pop() ?? ""
+  if (urlFileId) {
+    const cached = await readCachedPlaylist(urlFileId)
+    if (cached) {
+      const { text, allResolved } = await replaceSegKeyUris(
+        cached.text,
+        cached.kw,
+        new URL(playerUrl).origin,
+        urlFileId
+      )
+      if (allResolved) return text
+      await deleteCachedPlaylist(urlFileId)
+    }
   }
 
   // Background fetch first (no player tab): the extension service
@@ -284,7 +442,7 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
   }
 
   const origin = urlPlaylist.origin
-  let decrypted = decryptPlaylistText({
+  const decrypted = decryptPlaylistText({
     body,
     stag,
     etag,
@@ -295,41 +453,16 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
     origin
   })
 
+  // Cache the decrypted playlist (original seg-key URIs) plus the
+  // session kw, so the next play of this file skips the player
+  // fetch, pv evaluation and envelope decryption entirely.
+  if (kw) await writeCachedPlaylist(id, kw, decrypted)
+
   // Resolve seg-keys now (like Android): fetch each key with its
   // proof, unwrap it, and point the playlist at a blob: URL so
   // hls.js never has to send the proof header itself.
-  const keyUris = [
-    ...decrypted.matchAll(/#EXT-X-KEY:[^\n]*URI="([^"]+)"/g)
-  ].map((match) => match[1] ?? "")
-  const streamKeyUris = keyUris.filter((uri) => segKeyId(uri))
-  if (streamKeyUris.length > 0 && kw) {
-    // Fetch key groups concurrently; each still maps back to its
-    // playlist position for the cache key and URI replacement.
-    const blobUrls = await Promise.all(
-      streamKeyUris.map(async (uri, index) => {
-        const cacheKey = `${id}:${index}`
-        let blobUrl = SEG_KEY_BLOB_CACHE.get(cacheKey)
-        if (!blobUrl) {
-          const keyBytes = await fetchSegKeyBytes(uri, kw, origin)
-          if (keyBytes && keyBytes.length === 16) {
-            blobUrl = URL.createObjectURL(
-              new Blob([keyBytes.buffer as ArrayBuffer], {
-                type: "application/octet-stream"
-              })
-            )
-            SEG_KEY_BLOB_CACHE.set(cacheKey, blobUrl)
-          }
-        }
-        return blobUrl
-      })
-    )
-    streamKeyUris.forEach((uri, index) => {
-      const blobUrl = blobUrls[index]
-      if (blobUrl) decrypted = decrypted.split(uri).join(blobUrl)
-    })
-  }
-
-  return decrypted
+  const resolved = await replaceSegKeyUris(decrypted, kw, origin, id)
+  return resolved.text
 }
 
 /**
