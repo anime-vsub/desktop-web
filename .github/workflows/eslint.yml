@@ -45,6 +45,20 @@ jobs:
       - name: Build Wasm
         run: cd src/logic/new-dha && sh build.sh
 
+      - name: Install wabt
+        run: |
+          curl -sL https://github.com/WebAssembly/wabt/releases/download/1.0.42/wabt-1.0.42-linux-x64.tar.gz -o /tmp/wabt.tar.gz
+          sudo tar xzf /tmp/wabt.tar.gz -C /opt
+          echo "/opt/wabt-1.0.42/bin" >> "$GITHUB_PATH"
+
+      - name: Install WasmX
+        run: cargo install --git https://github.com/sergiodagama/WasmX
+
+      - name: Build avs-core Wasm
+        env:
+          AVS_CORE_SECRET: ${{ secrets.AVS_CORE_SECRET }}
+        run: node scripts/build-avs-wasm.mjs
+
       - uses: actions/setup-node@v4
         with:
           node-version: 21
