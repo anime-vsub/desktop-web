@@ -1,8 +1,8 @@
 name: Release
 on:
   push:
-    tags:
-      - "v*.*.*"
+    branches:
+      - main
 jobs:
   ci:
     runs-on: ubuntu-latest
@@ -71,6 +71,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ secrets.PAT_TOKEN }}
+          fetch-depth: 0
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -109,6 +110,34 @@ jobs:
       - name: Emit auto import
         run: bun run test src/logic/noop.spec.ts
 
+      - name: Install semantic-release dependencies
+        run: |
+          npm install -D semantic-release \
+            @semantic-release/changelog \
+            @semantic-release/git \
+            @semantic-release/github \
+            @semantic-release/commit-analyzer \
+            @semantic-release/release-notes-generator \
+            semantic-release-export-data
+
+      - name: Get next version
+        id: semantic
+        uses: cycjimmy/semantic-release-action@v4
+        env:
+          GITHUB_TOKEN: ${{ secrets.PAT_TOKEN }}
+        with:
+          dry_run: true
+
+      - name: Update package.json version
+        if: steps.semantic.outputs.new_release_published == 'true'
+        run: node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version='${{ steps.semantic.outputs.new_release_version }}';fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+
+      - name: Run Semantic Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.PAT_TOKEN }}
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: npx semantic-release
+
       - name: Release
         run: |
           cd src/logic/new-dha && sh build.sh
@@ -128,20 +157,3 @@ jobs:
           git add -f src/logic/avs-core-pkg public/avs-core src/logic/avs-secret.ts
           git commit -m "Release build"
           git push https://x-access-token:${{ secrets.PAT_TOKEN }}@github.com/${{ github.repository }}.git release -f
-      - name: Generate changelog
-        id: changelog
-        uses: metcalfc/changelog-generator@v4.0.1
-        with:
-          myToken: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Create Release
-        id: create_release
-        uses: actions/create-release@latest
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ github.ref }}
-          release_name: ${{ github.ref }}
-          body: ${{ steps.changelog.outputs.changelog }}
-          draft: false
-          prerelease: false
