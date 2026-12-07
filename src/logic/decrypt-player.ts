@@ -23,13 +23,12 @@ import {
  * from the per-page `_avsKw` by Rust) and replaced with blob URLs —
  * the same strategy the Android app uses with local files.
  *
- * Transport still goes through the browser extension (`Http`):
- * the player page and playlist are fetched from a real tab
- * (forceTab) because the session pair (pv/token) is bound to that
- * tab context, and a background fetch is rejected as
- * "Invalid session". The extension-harvested `x-avs-pv`/`x-avs-sk`
- * response headers remain as a fallback when the Rust evaluator
- * cannot model a script shape.
+ * Transport goes through the browser extension (`Http`), whose
+ * service-worker fetch carries the browser TLS fingerprint and
+ * cookies: player page, playlist and seg-keys are fetched in the
+ * background (no player tab). The extension's tab transport and
+ * its harvested `x-avs-pv`/`x-avs-sk`/`x-avs-kw` headers remain as
+ * a fallback when the Rust evaluator cannot model a script shape.
  */
 
 async function fetchViaExtension(
@@ -54,27 +53,40 @@ async function fetchViaExtension(
 }
 
 /**
- * Tab-backed fetches can fail transiently when the origin tab lands
- * on a browser error page (origin 5xx: the extension surfaces
- * Chrome's "Frame with ID 0 is showing error page"). One retry with
- * a fresh tab usually clears it.
+ * Background (service-worker) transport first: with the Rust
+ * evaluator working, player/playlist/seg-key fetches no longer
+ * need a real tab — the extension SW fetch carries the browser's
+ * TLS fingerprint and cookies, and the pv/token/kw session comes
+ * from the same HTML response. The tab transport remains as a
+ * fallback (it also harvests pv/sk/kw/env globals from a rendered
+ * player page) for sessions the evaluator cannot model. Each
+ * transport gets one retry: tab-backed fetches can fail
+ * transiently when the origin tab lands on a browser error page
+ * (origin 5xx: the extension surfaces Chrome's "Frame with ID 0
+ * is showing error page").
  */
 async function fetchViaExtensionRetry(
   url: string,
   options: {
-    forceTab?: boolean
     headers?: Record<string, string>
     responseType?: "text" | "arraybuffer"
   } = {}
 ): Promise<{ data: string | ArrayBuffer; headers: Record<string, string>; status: number }> {
-  try {
-    return await fetchViaExtension(url, options)
-  } catch (error) {
-    await new Promise((resolve) => setTimeout(resolve, 800))
-    return fetchViaExtension(url, options).catch(() => {
-      throw error
-    })
+  let lastError: unknown
+  for (const forceTab of [false, true]) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetchViaExtension(url, { ...options, forceTab })
+        if (res.status >= 200 && res.status < 300) return res
+        lastError = new Error(`HTTP ${res.status}`)
+        break
+      } catch (error) {
+        lastError = error
+        await new Promise((resolve) => setTimeout(resolve, 800))
+      }
+    }
   }
+  throw lastError
 }
 
 // X-Client-Env fingerprint (`_avsProbe.envHash`) harvested from the
@@ -153,13 +165,15 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
     throw new Error("avs-core unlock failed")
   }
 
-  // Fetch inside a real tab on the player origin: the pv/token pair
-  // is bound to that session, and a background fetch (different
-  // Sec-Fetch metadata) gets "Invalid session" back.
-  const { data: htmlRaw, status, headers } = await fetchViaExtensionRetry(playerUrl, {
-    forceTab: true
-  })
-  const html = htmlRaw as string
+  // Background fetch first (no player tab): the extension service
+  // worker fetch carries the browser TLS fingerprint and cookies,
+  // and avs-core evaluates pv/token from the HTML itself. The tab
+  // transport inside fetchViaExtensionRetry is the fallback; if
+  // the evaluator cannot model this player version, we refetch in
+  // a real tab below and harvest pv/sk/kw from its page globals.
+  const firstPlayer = await fetchViaExtensionRetry(playerUrl, {})
+  let { status, headers } = firstPlayer
+  let html = firstPlayer.data as string
   if (status < 200 || status >= 300) {
     throw new Error(`player fetch failed: ${status} ${html.slice(0, 300)}`)
   }
@@ -203,6 +217,17 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
     console.warn("[avs] evalPv threw, falling back to harvested headers:", error)
   }
   pv ??= headers["x-avs-pv"] || undefined
+  if (!pv) {
+    // Evaluator could not model this player version: fall back to
+    // a real tab and harvest pv/sk/kw from its page globals.
+    const tabRes = await fetchViaExtension(playerUrl, { forceTab: true })
+    if (tabRes.status >= 200 && tabRes.status < 300) {
+      headers = { ...headers, ...tabRes.headers }
+      html = tabRes.data as string
+      pv = headers["x-avs-pv"] || undefined
+      transformedSk ??= headers["x-avs-sk"] || undefined
+    }
+  }
   if (!pv) throw new Error("player fetch failed: không sinh được tham số pv")
   if (headers["x-client-env"]) clientEnvHash = headers["x-client-env"]
 
@@ -229,9 +254,9 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
   const playlistUrl = urlPlaylist.toString()
   const { data: bodyRaw, headers: plHeaders, status: plStatus } =
     await fetchViaExtensionRetry(playlistUrl, {
-      forceTab: true,
-      // Bind the playlist session to the fingerprint env: chunk
-      // segment tokens are only issued to env-bound sessions.
+      // Bind the playlist session to the fingerprint env when known
+      // (harvested earlier from a tab): chunk segment tokens are
+      // only issued to env-bound sessions.
       headers: clientEnvHash ? { "X-Client-Env": clientEnvHash } : undefined
     })
   const body = bodyRaw as string

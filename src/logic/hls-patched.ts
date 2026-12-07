@@ -155,8 +155,8 @@ export class HlsPatched extends Hls {
             // bound at playlist time. Sending it cross-origin from
             // the app origin triggers a preflight the origin
             // rejects, so fetch CDN segments through the extension
-            // tab (same-origin there, no preflight) and fall back
-            // to a direct fetch on any extension failure.
+            // (background fetch first; tab transport as fallback)
+            // and fall back to a direct fetch on extension failure.
             let isCdn = false
             try {
               isCdn = new URL(resolvedUrl).hostname.endsWith(
@@ -166,30 +166,33 @@ export class HlsPatched extends Hls {
               isCdn = false
             }
             if (!isCdn) return fetch(new Request(resolvedUrl, initParams))
-            try {
-              const headers: Record<string, string> = {}
-              initParams.headers.forEach((value, key) => {
-                headers[key] = value
-              })
-              const env = getClientEnvHash()
-              if (env) headers["X-Client-Env"] = env
-              const res = await Http.get({
-                url: resolvedUrl,
-                forceTab: true,
-                responseType: "arraybuffer",
-                headers
-              } as GetOption)
-              const body =
-                res.data instanceof ArrayBuffer
-                  ? res.data
-                  : (new TextEncoder().encode(String(res.data)).buffer as ArrayBuffer)
-              return new Response(body, {
-                status: res.status,
-                headers: res.headers
-              })
-            } catch {
-              return fetch(new Request(resolvedUrl, initParams))
+            const headers: Record<string, string> = {}
+            initParams.headers.forEach((value, key) => {
+              headers[key] = value
+            })
+            const env = getClientEnvHash()
+            if (env) headers["X-Client-Env"] = env
+            for (const forceTab of [false, true]) {
+              try {
+                const res = await Http.get({
+                  url: resolvedUrl,
+                  forceTab,
+                  responseType: "arraybuffer",
+                  headers
+                } as GetOption)
+                const body =
+                  res.data instanceof ArrayBuffer
+                    ? res.data
+                    : (new TextEncoder().encode(String(res.data)).buffer as ArrayBuffer)
+                return new Response(body, {
+                  status: res.status,
+                  headers: res.headers
+                })
+              } catch {
+                // Try the next transport.
+              }
             }
+            return fetch(new Request(resolvedUrl, initParams))
           })
           .then((response: Response): Promise<string | ArrayBuffer> => {
             this.response = this.loader = response
