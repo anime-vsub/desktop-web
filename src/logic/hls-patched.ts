@@ -127,6 +127,9 @@ export class HlsPatched extends Hls {
         }
         stats.loading.start = self.performance.now()
 
+        // A reused loader instance can have its controller nulled
+        // by destroy(); recreate it so signal access never throws.
+        this.controller ??= new AbortController()
         const initParams = getRequestParameters(context, this.controller.signal)
         const onProgress: LoaderOnProgress<LoaderContext> | undefined =
           callbacks.onProgress
@@ -222,13 +225,19 @@ export class HlsPatched extends Hls {
             stats.total = getContentLength(response.headers) || stats.total
 
             if (onProgress && Number.isFinite(config.highWaterMark)) {
-              return this.loadProgressively(
-                response,
-                stats,
-                context,
-                config.highWaterMark,
-                onProgress
-              )
+              // Deliver the whole frag as a single progress chunk
+              // instead of streaming it in highWaterMark pieces:
+              // progressive per-chunk AES decrypt fails WebCrypto
+              // padding validation on partial chunks, and the
+              // software fallback then trims a bogus padding count
+              // from the partial chunk, corrupting the TS stream
+              // (fragParsingError loops on AES+BYTERANGE playlists).
+              return response.arrayBuffer().then((buf) => {
+                const data = trimPngWrapper(buf)
+                stats.loaded = data.byteLength
+                onProgress(stats, context, data, response)
+                return new ArrayBuffer(0)
+              })
             }
 
             let data: any

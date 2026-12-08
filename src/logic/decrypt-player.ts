@@ -108,6 +108,24 @@ async function fetchViaExtensionRetry(
   throw lastError
 }
 
+/**
+ * Harvest the authoritative seg-key wrap key from a rendered player
+ * tab's page globals (`window._avsKw`, surfaced as `x-avs-kw`). The
+ * server rotates `_avsKw` on every HTML response, and seg-key tokens
+ * are bound to the rendered page's session: a kw extracted from a
+ * background-fetched HTML produces proofs the server rejects (or,
+ * worse, wrapped keys that unwrap to the wrong AES key and garbage
+ * plaintext). Returns undefined when no tab harvest is available.
+ */
+async function harvestTabKw(playerUrl: string): Promise<string | undefined> {
+  try {
+    const res = await fetchViaExtension(playerUrl, { forceTab: true })
+    return res.headers["x-avs-kw"] || undefined
+  } catch {
+    return undefined
+  }
+}
+
 // X-Client-Env fingerprint (`_avsProbe.envHash`) harvested from the
 // player tab by the extension: chunk segment requests must carry it
 // or the origin answers 403 "Missing segment token".
@@ -332,6 +350,23 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
         urlFileId
       )
       if (allResolved) return text
+      // A cached kw from a background-only session may not match
+      // the session these seg-key tokens were minted for (proofs
+      // rejected). Harvest the rendered tab's kw and retry once
+      // before dropping the entry.
+      const tabKw = await harvestTabKw(playerUrl)
+      if (tabKw && tabKw !== cached.kw) {
+        const retry = await replaceSegKeyUris(
+          cached.text,
+          tabKw,
+          new URL(playerUrl).origin,
+          urlFileId
+        )
+        if (retry.allResolved) {
+          await writeCachedPlaylist(urlFileId, tabKw, cached.text)
+          return retry.text
+        }
+      }
       await deleteCachedPlaylist(urlFileId)
     }
   }
@@ -413,6 +448,7 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
       return headers["x-avs-kw"]
     }
   })()
+  let kwFromTab = Boolean(headers["x-avs-kw"])
 
   const urlPlaylist = new URL(playerUrl)
   urlPlaylist.pathname = `/playlist/${id}/playlist.m3u8`
@@ -462,7 +498,10 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
     if (warm && (warm.headers["x-avs-pv"] || warm.headers["x-avs-sk"])) {
       if (warm.headers["x-avs-pv"]) pv = warm.headers["x-avs-pv"]
       if (warm.headers["x-avs-sk"]) transformedSk = warm.headers["x-avs-sk"]
-      if (warm.headers["x-avs-kw"]) kw = warm.headers["x-avs-kw"]
+      if (warm.headers["x-avs-kw"]) {
+        kw = warm.headers["x-avs-kw"]
+        kwFromTab = true
+      }
       if (warm.headers["x-client-env"]) {
         clientEnvHash = warm.headers["x-client-env"]
         playlistHeadersInit = { "X-Client-Env": clientEnvHash }
@@ -515,6 +554,19 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
     hardenShadow,
     origin
   })
+
+  // Background-only flows carry a kw extracted from fetched HTML,
+  // which is rotated per response and does not match the session
+  // the seg-key tokens were minted for. Harvest the rendered
+  // tab's kw before caching (a wrong cached kw would poison every
+  // later fast-path play) and before resolving seg-keys below.
+  if (!kwFromTab) {
+    const tabKw = await harvestTabKw(playerUrl)
+    if (tabKw) {
+      kw = tabKw
+      kwFromTab = true
+    }
+  }
 
   // Cache the decrypted playlist (original seg-key URIs) plus the
   // session kw, so the next play of this file skips the player
