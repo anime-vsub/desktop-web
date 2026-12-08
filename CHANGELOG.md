@@ -1,3 +1,10 @@
+## [1.10.4](https://github.com/anime-vsub/desktop-web/compare/v1.10.3...v1.10.4) (2026-12-08)
+
+
+### Bug Fixes
+
+* **pv:** bump avs-core for attribute substring selector support ([0b26428](https://github.com/anime-vsub/desktop-web/commit/0b2642868c57311d404c75371ff7e9bd5a56a193))
+
 ## [1.10.3](https://github.com/anime-vsub/desktop-web/compare/v1.10.2...v1.10.3) (2026-12-08)
 
 
