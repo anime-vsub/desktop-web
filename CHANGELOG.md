@@ -1,3 +1,10 @@
+## [1.9.2](https://github.com/anime-vsub/desktop-web/compare/v1.9.1...v1.9.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **lint:** ignore extension submodule and generated avs-core pkg ([9f1d289](https://github.com/anime-vsub/desktop-web/commit/9f1d2895873a7915c69dfbfb541e1297bd996b50))
+
 ## [1.9.1](https://github.com/anime-vsub/desktop-web/compare/v1.9.0...v1.9.1) (2026-12-08)
 
 
