@@ -65,9 +65,10 @@ function readSecret() {
     return { secret: process.env.AVS_CORE_SECRET, source: "env" }
   const dotEnv = path.join(root, ".env")
   if (fs.existsSync(dotEnv)) {
-    const match = /^AVS_CORE_SECRET=(.*)$/m.exec(fs.readFileSync(dotEnv, "utf8"))
-    if (match?.[1]?.trim())
-      return { secret: match[1].trim(), source: ".env" }
+    const match = /^AVS_CORE_SECRET=(.*)$/m.exec(
+      fs.readFileSync(dotEnv, "utf8")
+    )
+    if (match?.[1]?.trim()) return { secret: match[1].trim(), source: ".env" }
   }
   const localProps = path.join(os.homedir(), "app/local.properties")
   if (fs.existsSync(localProps)) {
@@ -99,6 +100,16 @@ const { secret, source } = readSecret()
 console.log(`[avs-wasm] secret source: ${source}`)
 
 if (!fs.existsSync(path.join(crate, "Cargo.toml"))) {
+  if (outputsFresh) {
+    // Release-branch trees ship without the avs-core source
+    // submodule (removed during packaging); the committed Wasm
+    // outputs are the build result there, so reuse them instead
+    // of failing.
+    console.log(
+      "[avs-wasm] avs-core source absent but outputs exist; reusing committed outputs"
+    )
+    process.exit(0)
+  }
   console.error(
     "[avs-wasm] src/logic/avs-core submodule is empty; run: git submodule update --init"
   )

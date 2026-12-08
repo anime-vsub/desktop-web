@@ -1,5 +1,10 @@
 name: Test
-on: [push]
+# The release branch is a built artifact tree: packaging removes the
+# avs-core source submodule, so the Wasm build step cannot run there.
+on:
+  push:
+    branches-ignore:
+      - release
 jobs:
   test:
     runs-on: ubuntu-latest
