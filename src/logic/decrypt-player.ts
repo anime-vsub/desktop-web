@@ -393,7 +393,7 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
   // the server rotates _avsKw on every HTML response, so the value
   // in the fetched HTML may not match the session the playlist
   // (and its seg-key URIs) was issued to.
-  const kw = (() => {
+  let kw = (() => {
     try {
       return headers["x-avs-kw"] || extractAvsKw(html)
     } catch {
@@ -409,14 +409,64 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
     pv
   }).toString()
 
-  const playlistUrl = urlPlaylist.toString()
-  const { data: bodyRaw, headers: plHeaders, status: plStatus } =
-    await fetchViaExtensionRetry(playlistUrl, {
-      // Bind the playlist session to the fingerprint env when known
-      // (harvested earlier from a tab): chunk segment tokens are
-      // only issued to env-bound sessions.
-      headers: clientEnvHash ? { "X-Client-Env": clientEnvHash } : undefined
+  let playlistUrl = urlPlaylist.toString()
+  let playlistHeadersInit = clientEnvHash
+    ? { "X-Client-Env": clientEnvHash }
+    : undefined
+  // Background fetch first; on failure warm up cf_clearance by
+  // loading the player page in the extension anchor tab (its HTML
+  // navigation lets the managed challenge issue the clearance
+  // cookie and anchors the tab in the session context the
+  // playlist was minted for), then retry with all transports.
+  // Binding the playlist session to the fingerprint env when known
+  // (harvested earlier from a tab): chunk segment tokens are only
+  // issued to env-bound sessions.
+  let playlistResult:
+    | {
+        data: string | ArrayBuffer
+        headers: Record<string, string>
+        status: number
+      }
+    | null
+    | undefined = await fetchViaExtension(playlistUrl, {
+    headers: playlistHeadersInit,
+    forceTab: false
+  }).catch(() => null)
+  if (
+    !playlistResult ||
+    playlistResult.status < 200 ||
+    playlistResult.status >= 300
+  ) {
+    // Warm up in the tab transport: loading the player page in
+    // the anchor tab lets the managed challenge issue cookies
+    // and anchors the tab in a real player session. Harvest that
+    // session's pv/sk/kw/env and rebuild the playlist URL with
+    // them — the playlist endpoint is bound to the session that
+    // minted pv/token, so mixing pairs across contexts fails.
+    const warm = await fetchViaExtension(playerUrl, {
+      forceTab: true
+    }).catch(() => null)
+    if (warm && (warm.headers["x-avs-pv"] || warm.headers["x-avs-sk"])) {
+      if (warm.headers["x-avs-pv"]) pv = warm.headers["x-avs-pv"]
+      if (warm.headers["x-avs-sk"]) transformedSk = warm.headers["x-avs-sk"]
+      if (warm.headers["x-avs-kw"]) kw = warm.headers["x-avs-kw"]
+      if (warm.headers["x-client-env"]) {
+        clientEnvHash = warm.headers["x-client-env"]
+        playlistHeadersInit = { "X-Client-Env": clientEnvHash }
+      }
+      urlPlaylist.search = new URLSearchParams({
+        token: transformedSk || headers["x-avs-sk"] || rawAvsSk || queryToken,
+        fc,
+        pv
+      }).toString()
+      playlistUrl = urlPlaylist.toString()
+    }
+    playlistResult = await fetchViaExtensionRetry(playlistUrl, {
+      headers: playlistHeadersInit
     })
+  }
+  const { data: bodyRaw, headers: plHeaders, status: plStatus } =
+    playlistResult
   const body = bodyRaw as string
   if (plStatus < 200 || plStatus >= 300) {
     throw new Error(
