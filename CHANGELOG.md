@@ -1,3 +1,15 @@
+# [1.10.0](https://github.com/anime-vsub/desktop-web/compare/v1.9.2...v1.10.0) (2026-12-08)
+
+
+### Bug Fixes
+
+* **player:** name the player origin in adblock guidance ([e7ea63c](https://github.com/anime-vsub/desktop-web/commit/e7ea63c61483f9d3c261d59d25c6a54225bc81c8))
+
+
+### Features
+
+* **player:** explain adblocker blocks instead of bare 403 ([6d595b6](https://github.com/anime-vsub/desktop-web/commit/6d595b6b6679aa30a46c58dd2be002f045a1610d))
+
 ## [1.9.2](https://github.com/anime-vsub/desktop-web/compare/v1.9.1...v1.9.2) (2026-12-08)
 
 
