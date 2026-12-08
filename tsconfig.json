@@ -11,5 +11,6 @@
     "types": ["vitest/globals", "unplugin-icons/types/vue", "@types/node"],
     "esModuleInterop": true,
     "lib": ["esnext", "DOM"]
-  }
+  },
+  "exclude": ["node_modules", "src/logic/extension-helper"]
 }

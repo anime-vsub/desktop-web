@@ -4,3 +4,6 @@
 [submodule "src/logic/avs-core"]
 	path = src/logic/avs-core
 	url = https://github.com/anime-vsub/avs-core.git
+[submodule "src/logic/extension-helper"]
+	path = src/logic/extension-helper
+	url = https://github.com/anime-vsub/extension-animevsub-helper.git
