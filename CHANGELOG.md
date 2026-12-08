@@ -1,3 +1,10 @@
+# [1.9.0](https://github.com/anime-vsub/desktop-web/compare/v1.8.0...v1.9.0) (2026-12-08)
+
+
+### Features
+
+* **player:** warm up clearance via player tab when playlist is edge-blocked ([317d4c0](https://github.com/anime-vsub/desktop-web/commit/317d4c059db22c32426d51882c5436c73aa2289b))
+
 # [1.8.0](https://github.com/anime-vsub/desktop-web/compare/v1.7.14...v1.8.0) (2026-12-07)
 
 

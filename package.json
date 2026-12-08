@@ -1,6 +1,6 @@
 {
   "name": "git.shin.animevsub",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Watch Anime without advertising, free, private.",
   "productName": "AnimeVsub",
   "author": "Tachibana Shin <45375496+tachibana-shin@users.noreply.github.com>",
@@ -128,7 +128,7 @@
     "prettier": "^3.0.1",
     "prompts": "^2.4.2",
     "sass": "1.55.0",
-    "semantic-release": "^26.0.1",
+    "semantic-release": "^26.0.2",
     "semantic-release-export-data": "^1.2.0",
     "semver": "^7.5.4",
     "supabase": "^1.183.5",
