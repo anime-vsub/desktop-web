@@ -208,8 +208,8 @@ export const useHistoryStore = defineStore("history", () => {
     if (!authStore.uid) {
       const guest = await readGuestSeason(season)
       if (!guest) return []
-      return Object.entries(guest.chaps).map(([chap_id, progress]) => ({
-        chap_id,
+      return Object.entries(guest.chaps).map(([chapId, progress]) => ({
+        chap_id: chapId,
         cur: progress.cur,
         dur: progress.dur
       }))

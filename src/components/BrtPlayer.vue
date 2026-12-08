@@ -1503,7 +1503,7 @@ const setArtCurrentTime = (currentTime: number) => {
 let progressRestored: false | string = false
 watch(
   [() => props.currentChap, () => props.currentSeason, () => authStore.uid],
-  async ([currentChap, currentSeason, uid]) => {
+  async ([currentChap, currentSeason]) => {
     if (currentChap && currentSeason) {
       progressRestored = false
 
