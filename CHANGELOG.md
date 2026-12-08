@@ -1,3 +1,10 @@
+## [1.10.5](https://github.com/anime-vsub/desktop-web/compare/v1.10.4...v1.10.5) (2026-12-08)
+
+
+### Bug Fixes
+
+* **pv:** bump avs-core for dom_query selector engine ([4f63de1](https://github.com/anime-vsub/desktop-web/commit/4f63de1761bc4a8c05f26a985f4bc8ca95b251a3))
+
 ## [1.10.4](https://github.com/anime-vsub/desktop-web/compare/v1.10.3...v1.10.4) (2026-12-08)
 
 
