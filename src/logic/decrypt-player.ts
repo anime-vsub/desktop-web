@@ -63,8 +63,8 @@ async function fetchViaExtension(
     const code = (err as { code?: unknown })?.code
     if (code === "ERR_ADBLOCK_BLOCKED" || message.includes("ERR_ADBLOCK_BLOCKED")) {
       throw new Error(
-        "Trình chặn quảng cáo đang chặn kết nối tới máy chủ phát. " +
-          "Hãy tắt adblock cho trang này hoặc whitelist animevsub.eu.org và googleapiscdn.com rồi thử lại."
+        "Trình chặn quảng cáo đang chặn máy chủ phát (kể cả tab player storage.googleapiscdn.com mà extension mở). " +
+          "Hãy tắt adblock hoặc whitelist cả animevsub.eu.org và storage.googleapiscdn.com, rồi thử lại."
       )
     }
     throw err
