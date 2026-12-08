@@ -1,3 +1,10 @@
+## [1.10.3](https://github.com/anime-vsub/desktop-web/compare/v1.10.2...v1.10.3) (2026-12-08)
+
+
+### Bug Fixes
+
+* **player:** harvest the seg-key kw lazily instead of on every play ([9d6af25](https://github.com/anime-vsub/desktop-web/commit/9d6af258397d196a9242fd1beeee03d60f6a8e55))
+
 ## [1.10.2](https://github.com/anime-vsub/desktop-web/compare/v1.10.1...v1.10.2) (2026-12-08)
 
 
