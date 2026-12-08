@@ -45,16 +45,29 @@ async function fetchViaExtension(
     responseType?: "text" | "arraybuffer"
   } = {}
 ): Promise<{ data: string | ArrayBuffer; headers: Record<string, string>; status: number }> {
-  const res = await Http.get({
-    url,
-    forceTab: options.forceTab ?? false,
-    headers: options.headers,
-    responseType: options.responseType ?? "text"
-  } as GetOption)
-  return {
-    data: res.data,
-    headers: res.headers,
-    status: res.status
+  try {
+    const res = await Http.get({
+      url,
+      forceTab: options.forceTab ?? false,
+      headers: options.headers,
+      responseType: options.responseType ?? "text"
+    } as GetOption)
+    return {
+      data: res.data,
+      headers: res.headers,
+      status: res.status
+    }
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : String(err ?? "")
+    const code = (err as { code?: unknown })?.code
+    if (code === "ERR_ADBLOCK_BLOCKED" || message.includes("ERR_ADBLOCK_BLOCKED")) {
+      throw new Error(
+        "Trình chặn quảng cáo đang chặn kết nối tới máy chủ phát. " +
+          "Hãy tắt adblock cho trang này hoặc whitelist animevsub.eu.org và googleapiscdn.com rồi thử lại."
+      )
+    }
+    throw err
   }
 }
 
