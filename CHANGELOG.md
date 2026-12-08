@@ -1,3 +1,15 @@
+# [1.11.0](https://github.com/anime-vsub/desktop-web/compare/v1.10.5...v1.11.0) (2026-12-08)
+
+
+### Bug Fixes
+
+* **ext:** require AnimeVsub Helper v1.1.5 ([09e1044](https://github.com/anime-vsub/desktop-web/commit/09e1044f520a730001c38488d0091739811db9ad))
+
+
+### Features
+
+* **history:** persist guest watch progress in IndexedDB ([efa02d2](https://github.com/anime-vsub/desktop-web/commit/efa02d2b1c21b041c64bb286727025e3744eb84d))
+
 ## [1.10.5](https://github.com/anime-vsub/desktop-web/compare/v1.10.4...v1.10.5) (2026-12-08)
 
 
