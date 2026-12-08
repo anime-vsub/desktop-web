@@ -356,6 +356,9 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
       // before dropping the entry.
       const tabKw = await harvestTabKw(playerUrl)
       if (tabKw && tabKw !== cached.kw) {
+        console.warn(
+          "[avs] cached playlist kw rejected seg-key proofs, harvested kw from player tab"
+        )
         const retry = await replaceSegKeyUris(
           cached.text,
           tabKw,
@@ -486,6 +489,14 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
     playlistResult.status < 200 ||
     playlistResult.status >= 300
   ) {
+    // Falling back to the tab means something in the background
+    // path is broken for this player variant (evaluator pv/sk
+    // rejected, or the origin gating the background session).
+    // Surface it loudly instead of silently papering over it:
+    // repeated fallbacks for a file indicate an evaluator gap.
+    console.warn(
+      `[avs] background playlist rejected (status=${playlistResult?.status ?? "network-error"}), harvesting pv/sk/kw from player tab`
+    )
     // Warm up in the tab transport: loading the player page in
     // the anchor tab lets the managed challenge issue cookies
     // and anchors the tab in a real player session. Harvest that
@@ -567,6 +578,9 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
     // most plays resolve background-only and must not open a tab.
     const tabKw = await harvestTabKw(playerUrl)
     if (tabKw && tabKw !== kw) {
+      console.warn(
+        "[avs] seg-key proofs rejected with background kw, harvested kw from player tab"
+      )
       kw = tabKw
       kwFromTab = true
       resolved = await replaceSegKeyUris(decrypted, kw, origin, id)

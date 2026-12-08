@@ -1507,12 +1507,6 @@ watch(
     if (currentChap && currentSeason) {
       progressRestored = false
 
-      if (!uid) {
-        // not login
-        setArtCurrentTime(0)
-        return
-      }
-
       const currentUid = uidChap.value
 
       try {
