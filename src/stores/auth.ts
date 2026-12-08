@@ -178,8 +178,9 @@ export const useAuthStore = defineStore("auth", () => {
     { immediate: true }
   )
 
-  if (user_data.value)
-    checkLogin()
+  // Always re-ask the site on startup: the user may have logged
+  // in (or out) on the real site since this cache was written.
+  void checkLogin()
 
   return {
     user_data,
