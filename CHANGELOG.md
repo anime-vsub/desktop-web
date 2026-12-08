@@ -1,3 +1,10 @@
+## [1.10.1](https://github.com/anime-vsub/desktop-web/compare/v1.10.0...v1.10.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **ci:** don't run source tests on the release artifact branch ([25ce6bc](https://github.com/anime-vsub/desktop-web/commit/25ce6bc7c9c02bfa5dbac1bdf38aa23f922ced57))
+
 # [1.10.0](https://github.com/anime-vsub/desktop-web/compare/v1.9.2...v1.10.0) (2026-12-08)
 
 
