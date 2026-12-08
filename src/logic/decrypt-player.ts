@@ -555,28 +555,32 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
     origin
   })
 
-  // Background-only flows carry a kw extracted from fetched HTML,
-  // which is rotated per response and does not match the session
-  // the seg-key tokens were minted for. Harvest the rendered
-  // tab's kw before caching (a wrong cached kw would poison every
-  // later fast-path play) and before resolving seg-keys below.
-  if (!kwFromTab) {
+  // Resolve seg-keys now (like Android): fetch each key with its
+  // proof, unwrap it, and point the playlist at a blob: URL so
+  // hls.js never has to send the proof header itself.
+  let resolved = await replaceSegKeyUris(decrypted, kw, origin, id)
+  if (!resolved.allResolved && !kwFromTab) {
+    // The kw extracted from a background-fetched HTML is rotated
+    // per response and may not match the session the seg-key
+    // tokens were minted for (proofs rejected). Harvest the
+    // rendered tab's kw and retry once. This is lazy on purpose:
+    // most plays resolve background-only and must not open a tab.
     const tabKw = await harvestTabKw(playerUrl)
-    if (tabKw) {
+    if (tabKw && tabKw !== kw) {
       kw = tabKw
       kwFromTab = true
+      resolved = await replaceSegKeyUris(decrypted, kw, origin, id)
     }
   }
 
   // Cache the decrypted playlist (original seg-key URIs) plus the
   // session kw, so the next play of this file skips the player
-  // fetch, pv evaluation and envelope decryption entirely.
+  // fetch, pv evaluation and envelope decryption entirely. Written
+  // after seg-key resolution so the kw that actually resolved the
+  // keys is what gets cached (a wrong kw would poison every
+  // later fast-path play).
   if (kw) await writeCachedPlaylist(id, kw, decrypted)
 
-  // Resolve seg-keys now (like Android): fetch each key with its
-  // proof, unwrap it, and point the playlist at a blob: URL so
-  // hls.js never has to send the proof header itself.
-  const resolved = await replaceSegKeyUris(decrypted, kw, origin, id)
   return resolved.text
 }
 
