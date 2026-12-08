@@ -1,3 +1,11 @@
+## [1.9.1](https://github.com/anime-vsub/desktop-web/compare/v1.9.0...v1.9.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **auth:** always re-check login with the site on startup ([7515ba5](https://github.com/anime-vsub/desktop-web/commit/7515ba58848f63659ea20584b5cd41ba30ebf546))
+* **deps:** consume client-ext-animevsub-helper from our extension repo ([468e4b7](https://github.com/anime-vsub/desktop-web/commit/468e4b738d3544ed54284cb859a2010713c76abd))
+
 # [1.9.0](https://github.com/anime-vsub/desktop-web/compare/v1.8.0...v1.9.0) (2026-12-08)
 
 
