@@ -155,6 +155,6 @@ jobs:
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add .
-          git add -f src/logic/avs-core-pkg public/avs-core src/logic/avs-secret.ts
+          git add -f src/logic/avs-core-pkg public/avs-core src/logic/avs-secret.ts src/logic/extension-helper/npm/dist
           git commit -m "Release build"
           git push https://x-access-token:${{ secrets.PAT_TOKEN }}@github.com/${{ github.repository }}.git release -f
