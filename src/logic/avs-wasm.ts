@@ -14,6 +14,7 @@ import initWasm, {
   unwrap_seg_key
 } from "./avs-core-pkg/avs_core.js"
 import { AVS_SECRET_EVEN, AVS_SECRET_ODD } from "./avs-secret"
+import { AVS_WASM_FILE } from "./avs-wasm-name"
 
 /**
  * Loader for the shared avs-core WASM module (Rust, Boa+Taffy pv
@@ -61,13 +62,13 @@ async function loadWasmBytes(): Promise<Uint8Array | ArrayBuffer> {
     const fs = (await import(/* @vite-ignore */ specifier)) as typeof import("fs")
     const path = (await import(/* @vite-ignore */ ["node", "path"].join(":"))) as typeof import("path")
     return fs.readFileSync(
-      path.join(process.cwd(), "public/avs-core/avs_core_bg.wasm")
+      path.join(process.cwd(), "public/avs-core", AVS_WASM_FILE)
     )
   }
   const basePath =
     (import.meta.env.BASE_URL as string | undefined) ?? "/"
   const url = new URL(
-    "avs-core/avs_core_bg.wasm",
+    `avs-core/${AVS_WASM_FILE}`,
     new URL(basePath, window.location.origin)
   )
   const response = await fetch(url)

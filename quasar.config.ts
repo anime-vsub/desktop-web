@@ -299,7 +299,9 @@ export default configure(function (/* ctx */) {
           "_headers",
           "google7b3e7893e059da35.html",
           // avs-core wasm is fetched on demand at playback time,
-          // not precached with the app shell
+          // not precached with the app shell. Its filename carries
+          // a content hash (see scripts/build-avs-wasm.mjs), so a
+          // fresh deploy never pairs stale glue with a new binary.
           "avs-core/*.wasm"
         )
       }
