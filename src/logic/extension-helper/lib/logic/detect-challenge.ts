@@ -1,0 +1,113 @@
+export type ResponseClassification = "ok" | "cloudflare" | "needs-js"
+
+export interface ClassifiableResponse {
+  status: number
+  headers: Record<string, string>
+  /** Decoded body text for text/json responses; undefined for binary. */
+  bodyText?: string
+}
+
+// Mirrors CloudflareManager.isCloudflareChallenge in the Android app
+// (~/app/app/src/main/java/git/shin/animevsub/utils/CloudflareManager.kt).
+const CF_KEYWORDS = [
+  "<title>Just a moment...</title>",
+  "cf-browser-verification",
+  "captcha-placeholder",
+  "Xác Minh An Toàn",
+  "Xác minh khu vực",
+  "Lỗi Server"
+] as const
+
+const JS_REQUIRED_MARKERS = ["_cf_chl_opt", "enable javascript"] as const
+
+/**
+ * - "cloudflare": Cloudflare is demanding verification. The caller should
+ *   fail the request, and open the target page focused for the user to
+ *   solve it manually.
+ * - "needs-js": the response is empty or looks like a JavaScript gate
+ *   (the condition that opens the headless WebView in the Android app).
+ *   The caller should retry the request from a real page context.
+ * - "ok": anything else, including genuine HTTP errors.
+ */
+export function classifyResponse({
+  status,
+  headers,
+  bodyText
+}: ClassifiableResponse): ResponseClassification {
+  const body = bodyText ?? ""
+  const lowerBody = body.toLowerCase()
+  const contentType = headers["content-type"] ?? ""
+
+  if ((headers["cf-mitigated"] ?? "").includes("challenge")) return "cloudflare"
+
+  if (
+    status >= 403 &&
+    status <= 599 &&
+    (body.includes("cf-challenge") || body.includes("ray-id"))
+  )
+    return "cloudflare"
+
+  if (
+    CF_KEYWORDS.some(
+      (keyword) =>
+        body.includes(keyword) || lowerBody.includes(keyword.toLowerCase())
+    )
+  )
+    return "cloudflare"
+
+  // JS redirect gate: an HTML shell with an empty title (see ~/app).
+  if (contentType.includes("text/html") && body.includes("<title></title>"))
+    return "needs-js"
+
+  if (JS_REQUIRED_MARKERS.some((marker) => lowerBody.includes(marker)))
+    return "needs-js"
+
+  if (bodyText !== undefined && status === 200 && bodyText.trim() === "")
+    return "needs-js"
+
+  return "ok"
+}
+
+export const CLOUDFLARE_CHALLENGE_CODE = "CLOUDFLARE_CHALLENGE"
+
+export function cloudflareChallengeError(
+  url: string,
+  message = `Cloudflare challenge requires manual verification: ${url}`
+): Error {
+  return Object.assign(new Error(message), {
+    code: CLOUDFLARE_CHALLENGE_CODE,
+    url
+  })
+}
+
+export const ADBLOCK_BLOCKED_CODE = "ERR_ADBLOCK_BLOCKED"
+
+// Visible-text markers of a provider anti-adblock interstitial. The
+// player origin (storage.googleapiscdn.com) loads an ad script and
+// overlays a warning instead of initializing the player when an
+// adblocker blocks it, so the tab transport sees no player globals
+// and the app only surfaces a bare 403.
+const ADBLOCK_WARNING_MARKERS = [
+  "adblock",
+  "ad-block",
+  "ad blocker",
+  "chặn quảng cáo",
+  "trình chặn quảng cáo",
+  "please whitelist",
+  "disable your blocker"
+] as const
+
+export function looksLikeAdblockWarning(text: string): boolean {
+  const lowerText = text.toLowerCase()
+  return ADBLOCK_WARNING_MARKERS.some((marker) => lowerText.includes(marker))
+}
+
+export function adblockBlockedError(
+  url: string,
+  message = `${ADBLOCK_BLOCKED_CODE}: request blocked by an adblocker: ${url}`
+): Error {
+  return Object.assign(new Error(message), {
+    code: ADBLOCK_BLOCKED_CODE,
+    url
+  })
+}

@@ -1,0 +1,160 @@
+name: Release
+on:
+  push:
+    branches:
+      - main
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read # only required for a private repository by github/codeql-action/upload-sarif to get the Action run status
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.PAT_TOKEN }}
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add wasm target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        run: cargo install wasm-pack
+
+      - name: Build Wasm
+        run: cd src/logic/new-dha && sh build.sh
+
+      - name: Install wabt
+        run: |
+          curl -sL https://github.com/WebAssembly/wabt/releases/download/1.0.42/wabt-1.0.42-linux-x64.tar.gz -o /tmp/wabt.tar.gz
+          sudo tar xzf /tmp/wabt.tar.gz -C /opt
+          echo "/opt/wabt-1.0.42/bin" >> "$GITHUB_PATH"
+
+      - name: Install WasmX
+        run: cargo install --git https://github.com/sergiodagama/WasmX
+
+      - name: Build avs-core Wasm
+        env:
+          AVS_CORE_SECRET: ${{ secrets.AVS_CORE_SECRET }}
+        run: node scripts/build-avs-wasm.mjs
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 21
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install depends with npm
+        run: bun i
+
+      - name: Emit auto import
+        run: bun run test src/logic/noop.spec.ts
+
+      - name: Typing
+        run: bun run typing
+
+      - name: Test
+        run: bun run test
+  release:
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout 🛎️
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.PAT_TOKEN }}
+          fetch-depth: 0
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add wasm target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        run: cargo install wasm-pack
+
+      - uses: actions/setup-node@v4
+        with:
+          # semantic-release (latest) needs Node >= 26.13; lts/* tracks it.
+          node-version: "lts/*"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install depends
+        run: bun i
+
+      - name: Install wabt
+        run: |
+          curl -sL https://github.com/WebAssembly/wabt/releases/download/1.0.42/wabt-1.0.42-linux-x64.tar.gz -o /tmp/wabt.tar.gz
+          sudo tar xzf /tmp/wabt.tar.gz -C /opt
+          echo "/opt/wabt-1.0.42/bin" >> "$GITHUB_PATH"
+
+      - name: Install WasmX
+        run: cargo install --git https://github.com/sergiodagama/WasmX
+
+      - name: Build avs-core Wasm
+        env:
+          AVS_CORE_SECRET: ${{ secrets.AVS_CORE_SECRET }}
+        run: node scripts/build-avs-wasm.mjs
+
+      - name: Emit auto import
+        run: bun run test src/logic/noop.spec.ts
+
+      - name: Install semantic-release dependencies
+        run: |
+          bun add -d semantic-release \
+            @semantic-release/changelog \
+            @semantic-release/git \
+            @semantic-release/github \
+            @semantic-release/commit-analyzer \
+            @semantic-release/release-notes-generator \
+            semantic-release-export-data
+
+      - name: Get next version
+        id: semantic
+        uses: cycjimmy/semantic-release-action@v4
+        env:
+          GITHUB_TOKEN: ${{ secrets.PAT_TOKEN }}
+        with:
+          dry_run: true
+
+      - name: Update package.json version
+        if: steps.semantic.outputs.new_release_published == 'true'
+        run: node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version='${{ steps.semantic.outputs.new_release_version }}';fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+
+      - name: Run Semantic Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.PAT_TOKEN }}
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: bunx semantic-release
+
+      - name: Release
+        run: |
+          cd src/logic/new-dha && sh build.sh
+          cd ../../..
+          rm -rf .gitmodules
+          git config --global init.defaultBranch release
+          cp -r src/logic/new-dha/pkg ./
+          rm pkg/.gitignore          
+          rm -rf src/logic/new-dha
+          mkdir src/logic/new-dha
+          mv pkg src/logic/new-dha/
+          rm -rf src/logic/avs-core
+          rm -rf .git && git init
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add .
+          git add -f src/logic/avs-core-pkg public/avs-core src/logic/avs-secret.ts src/logic/extension-helper/npm/dist
+          git commit -m "Release build"
+          git push https://x-access-token:${{ secrets.PAT_TOKEN }}@github.com/${{ github.repository }}.git release -f

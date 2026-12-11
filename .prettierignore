@@ -1,0 +1,7 @@
+build/
+*.js
+out/
+dist/pwa/
+
+# avs-core test fixtures are captured player pages, not source to format
+src/logic/avs-core/tests/fixtures/

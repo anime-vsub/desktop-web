@@ -1,0 +1,33 @@
+{
+  "name": "animevsub-helper-mv2",
+  "displayName": "AnimeVsub Helper",
+  "version": "1.1.6",
+  "description": "Extension add API helper for AnimeVsub",
+  "private": true,
+  "scripts": {
+    "dev": "bun run clear && cross-env NODE_ENV=development run-p dev:web dev:prepare dev:js",
+    "dev:prepare": "tsx scripts/prepare.ts",
+    "dev:web": "vite",
+    "dev:js": "bun run build:js -- --mode development",
+    "build": "cross-env NODE_ENV=production run-s clear build:web build:prepare build:js",
+    "build:prepare": "tsx scripts/prepare.ts",
+    "build:web": "vite build",
+    "build:js": "vite build --config vite.config.content.ts",
+    "pack": "cross-env NODE_ENV=production run-p pack:zip pack:crx pack:xpi",
+    "pack:zip": "rimraf mv2-extension.zip && jszip-cli add extension/* -o ./mv2-extension.zip",
+    "pack:crx": "crx pack extension -o ./mv2-extension.crx",
+    "pack:xpi": "cross-env WEB_EXT_ARTIFACTS_DIR=./ web-ext build --source-dir ./extension --filename mv2-extension.xpi --overwrite-dest",
+    "start:chromium": "web-ext run --source-dir ./extension --target=chromium",
+    "start:firefox": "web-ext run --source-dir ./extension --target=firefox-desktop",
+    "clear": "rimraf extension/dist extension/manifest.json mv2-extension.zip mv2-extension.crx mv2-extension.xpi",
+    "release": "bumpp package.json --commit \"[mv2] chore: release v%s\" --tag \"mv2_v%s\" --push"
+  },
+  "devDependencies": {
+    "@modyfi/vite-plugin-yaml": "^1.0.3",
+    "fs-extra": "^10.1.0",
+    "tsup": "^6.7.0",
+    "vite": "^2.9.16",
+    "webextension-polyfill": "^0.9.0",
+    "yaml": "^2.9.1"
+  }
+}

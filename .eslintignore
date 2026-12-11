@@ -1,0 +1,11 @@
+/dist
+/src-capacitor
+/src-cordova
+/.quasar
+/node_modules
+.eslintrc.js
+/src-ssr
+/src/logic/hls-module.js
+/database.d.ts
+/src/logic/extension-helper
+/src/logic/avs-core-pkg

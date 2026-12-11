@@ -1,0 +1,50 @@
+{
+  "name": "extension-animevsub-helper",
+  "version": "1.1.6",
+  "packageManager": "bun@1.4.4",
+  "workspaces": [
+    "manifest-v2",
+    "manifest-v3",
+    "lib",
+    "npm"
+  ],
+  "trustedDependencies": [
+    "core-js",
+    "spawn-sync"
+  ],
+  "scripts": {
+    "lint": "eslint lib/ --ext ts",
+    "format": "prettier -w lib/",
+    "test": "bun run --workspaces --if-present test",
+    "build": "bun run --workspaces --if-present build",
+    "pack": "bun run build && bun run --workspaces --if-present pack",
+    "release": "semantic-release",
+    "release:dry": "semantic-release --dry-run"
+  },
+  "devDependencies": {
+    "@ffflorian/jszip-cli": "^3.4.1",
+    "@tachibana-shin/eslint-config": "^1.1.1",
+    "@types/chrome": "^0.0.248",
+    "@types/node": "^20.8.7",
+    "@types/semver": "^7.5.4",
+    "chokidar": "^3.5.3",
+    "cross-env": "^7.0.3",
+    "crx": "^5.0.1",
+    "eslint": "^8.51.0",
+    "jsdom": "^22.1.0",
+    "kolorist": "^1.8.0",
+    "npm-run-all": "^4.1.5",
+    "prettier": "^3.0.3",
+    "rimraf": "^4.4.1",
+    "tsx": "^3.14.0",
+    "typescript": "^5.2.2",
+    "vite": "4.5.0",
+    "vitest": "^0.34.6",
+    "web-ext": "^7.2.0",
+    "@semantic-release/changelog": "^6.0.3",
+    "@semantic-release/exec": "^7.1.0",
+    "@semantic-release/git": "^10.0.1",
+    "semantic-release": "^24.2.9"
+  },
+  "dependencies": {}
+}
