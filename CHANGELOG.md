@@ -1,3 +1,11 @@
+## [1.11.3](https://github.com/anime-vsub/desktop-web/compare/v1.11.2...v1.11.3) (2026-12-11)
+
+
+### Bug Fixes
+
+* **player:** keep seg-key kw paired with its pv/token source ([fcee146](https://github.com/anime-vsub/desktop-web/commit/fcee1461038f229fe7fc21593b4f530e9628fe9f))
+* **pwa:** bump avs-core to pv parser auto-close fix ([b67657a](https://github.com/anime-vsub/desktop-web/commit/b67657a32273f270914014cef045b6695739a3d4))
+
 ## [1.11.2](https://github.com/anime-vsub/desktop-web/compare/v1.11.1...v1.11.2) (2026-12-09)
 
 
