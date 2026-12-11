@@ -1,3 +1,10 @@
+## [1.11.2](https://github.com/anime-vsub/desktop-web/compare/v1.11.1...v1.11.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **pwa:** version avs-core wasm by content hash ([3f2c38f](https://github.com/anime-vsub/desktop-web/commit/3f2c38fa3d666008eaac2f834990767e2d5a2ae2))
+
 ## [1.11.1](https://github.com/anime-vsub/desktop-web/compare/v1.11.0...v1.11.1) (2026-12-08)
 
 
