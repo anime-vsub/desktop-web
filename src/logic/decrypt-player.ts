@@ -120,6 +120,8 @@ async function fetchViaExtensionRetry(
 async function harvestTabKw(playerUrl: string): Promise<string | undefined> {
   try {
     const res = await fetchViaExtension(playerUrl, { forceTab: true })
+    if (res.headers["x-client-env"])
+      clientEnvHash = res.headers["x-client-env"]
     return res.headers["x-avs-kw"] || undefined
   } catch {
     return undefined
@@ -158,7 +160,10 @@ async function fetchSegKeyBytes(
   const headers = {
     "X-Seg-Proof": proof,
     Referer: `${origin}/`,
-    Accept: "*/*"
+    Accept: "*/*",
+    // The loader sends its fingerprint env hash on seg-key requests
+    // too; include it when a tab harvest has provided one.
+    ...(clientEnvHash ? { "X-Client-Env": clientEnvHash } : {})
   }
 
   const unwrap = (resp: Uint8Array) =>
@@ -405,10 +410,12 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
 
   // Primary: avs-core evaluates the player's inline script itself.
   let pv: string | undefined
+  let pvFromEval = false
   let transformedSk: string | null | undefined
   try {
     const evaluated = evalPv(html, rawAvsSk)
     pv = evaluated?.pv
+    pvFromEval = Boolean(pv)
     transformedSk = evaluated?.sk
     console.log(
       "[avs] evalPv:",
@@ -440,18 +447,22 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
   if (!pv) throw new Error("player fetch failed: không sinh được tham số pv")
   if (headers["x-client-env"]) clientEnvHash = headers["x-client-env"]
 
-  // Prefer the kw harvested from the anchor tab's page globals:
-  // the server rotates _avsKw on every HTML response, so the value
-  // in the fetched HTML may not match the session the playlist
-  // (and its seg-key URIs) was issued to.
-  let kw = (() => {
-    try {
-      return headers["x-avs-kw"] || extractAvsKw(html)
-    } catch {
-      return headers["x-avs-kw"]
-    }
-  })()
-  let kwFromTab = Boolean(headers["x-avs-kw"])
+  // The kw must come from the same source as the pv/token pair:
+  // seg-key tokens are bound to the session that minted them, and
+  // _avsKw rotates per HTML response. When pv came from evaluating
+  // the fetched HTML, the kw in that same HTML is the matching one
+  // (headers harvested by a tab transport belong to the rendered
+  // frame's session, whose fetch() body is a different response).
+  // When pv came from harvested tab globals, their kw matches.
+  let kw: string | undefined
+  try {
+    kw = pvFromEval
+      ? extractAvsKw(html)
+      : headers["x-avs-kw"] || extractAvsKw(html)
+  } catch {
+    kw = headers["x-avs-kw"]
+  }
+  let kwFromTab = !pvFromEval && Boolean(headers["x-avs-kw"])
 
   const urlPlaylist = new URL(playerUrl)
   urlPlaylist.pathname = `/playlist/${id}/playlist.m3u8`
@@ -587,13 +598,31 @@ export async function resolvePlayerPlaylist(playerUrl: string): Promise<string> 
     }
   }
 
+  // Chunk segment requests must carry the fingerprint env hash or
+  // the origin answers 403 "Missing segment token". Background-only
+  // sessions may not have harvested one yet (the FAST playlist
+  // variant carries no x-client-env header), so harvest it from a
+  // rendered tab once here; the hls loader reads it from then on.
+  if (!clientEnvHash) {
+    try {
+      const warm = await fetchViaExtension(playerUrl, { forceTab: true })
+      if (warm.headers["x-client-env"])
+        clientEnvHash = warm.headers["x-client-env"]
+    } catch {
+      // No env available; chunk requests will surface the origin error.
+    }
+  }
+
   // Cache the decrypted playlist (original seg-key URIs) plus the
   // session kw, so the next play of this file skips the player
   // fetch, pv evaluation and envelope decryption entirely. Written
   // after seg-key resolution so the kw that actually resolved the
   // keys is what gets cached (a wrong kw would poison every
-  // later fast-path play).
-  if (kw) await writeCachedPlaylist(id, kw, decrypted)
+  // later fast-path play). Only cache when every key resolved:
+  // caching an unresolved playlist with an unproven kw makes the
+  // fast path retry the same failing proofs on every play.
+  if (kw && resolved.allResolved)
+    await writeCachedPlaylist(id, kw, decrypted)
 
   return resolved.text
 }
