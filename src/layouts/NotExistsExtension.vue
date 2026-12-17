@@ -24,13 +24,14 @@
           )
         }}
         <span class="text-blue-400 mt-2 mx-4 block leading-normal text-[16px]"
-          >{{ t("ung-dung-hien-tai-yeu-cau-extension") }} <b>v1.1.7</b>
+          >{{ t("ung-dung-hien-tai-yeu-cau-extension") }}
+          <b>v{{ REQUIRED_EXTENSION_VERSION }}</b>
           {{
             t(
               "tro-len-neu-ban-da-cai-dat-extension-vui-long-cap-nhat-no-toi-phien-ban"
             )
           }}
-          <b>v1.1.7</b> {{ t("tro-len") }}</span
+          <b>v{{ REQUIRED_EXTENSION_VERSION }}</b> {{ t("tro-len") }}</span
         >
         <span
           v-if="currentBrowser.text === 'Edge'"
@@ -85,6 +86,7 @@
 <script lang="ts" setup>
 import { Icon } from "@iconify/vue"
 import { useHead } from "@vueuse/head"
+import { REQUIRED_EXTENSION_VERSION } from "src/logic/extension-version"
 import UAParser from "ua-parser-js"
 import { computed } from "vue"
 import { useI18n } from "vue-i18n"

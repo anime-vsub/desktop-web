@@ -69,7 +69,7 @@
     <q-page-container>
       <q-page :style-fn="route.meta?.styleFn">
         <router-view
-          v-if="Http.version && semverGt(Http.version, '1.1.6')"
+          v-if="Http.version && semverGte(Http.version, REQUIRED_EXTENSION_VERSION)"
           v-slot="{ Component }"
         >
           <component :is="Component" />
@@ -91,7 +91,8 @@ import "@fontsource/caveat"
 
 import { Http } from "client-ext-animevsub-helper"
 import ButtonNotify from "components/app/button-notify.vue"
-import semverGt from "semver/functions/gt"
+import semverGte from "semver/functions/gte"
+import { REQUIRED_EXTENSION_VERSION } from "src/logic/extension-version"
 import { openLoginTab } from "src/logic/open-login-tab"
 import { useAuthStore } from "stores/auth"
 import { useI18n } from "vue-i18n"
