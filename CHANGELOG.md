@@ -1,3 +1,18 @@
+# [1.12.0](https://github.com/anime-vsub/desktop-web/compare/v1.11.3...v1.12.0) (2026-12-17)
+
+### Bug Fixes
+
+* **cards:** subscribe to q-menu show event directly ([f292088](https://github.com/anime-vsub/desktop-web/commit/f292088131ecd22273049b0f769e5eaf7e3fa47e))
+* **dev:** exclude nested node_modules from windicss scan ([0329900](https://github.com/anime-vsub/desktop-web/commit/03299001b76b003c2b0d79843b77afb9544860d2))
+* **player:** capture playlist without playing JWPlayer ([40af811](https://github.com/anime-vsub/desktop-web/commit/40af81160e5d26fc6142461eb24fd874904dddd7))
+* **player:** resolve seg-keys in live rendered player session ([3dd0e59](https://github.com/anime-vsub/desktop-web/commit/3dd0e5942724f173c7a8439fd7ab152bd7b42663))
+* **test:** hoist import above the mock factory ([4d3dd8a](https://github.com/anime-vsub/desktop-web/commit/4d3dd8ada58572f8a22288b0ef27e01509ce463d))
+
+### Features
+
+* **cards:** add follow toggle to the hover preview ([e0f72f7](https://github.com/anime-vsub/desktop-web/commit/e0f72f73699b82b3daa6c7647ea590e34ff2007d))
+* **ext:** require extension version from one constant ([3945635](https://github.com/anime-vsub/desktop-web/commit/3945635a285eb914cb8fd978e64b66f8953d3976))
+
 ## [1.11.3](https://github.com/anime-vsub/desktop-web/compare/v1.11.2...v1.11.3) (2026-12-11)
 
 
