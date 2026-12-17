@@ -1,0 +1,27 @@
+hosts:
+  - animevsub.netlify.app
+  - animevsub.eu.org
+  
+  - m.animevsub.eu.org
+
+  - vuitruyen.netlify.app
+  - vuitruyen.eu.org
+
+  - mangaraiku.eu.org
+  - m.mangaraiku.eu.org
+  - raiku.eu.org
+  - mraiku.eu.org
+  - raiku.netlify.app
+  - mangaraiku.netlify.app
+  
+  - tariteam.github.io # beta code
+  - example.com
+  - localhost
+
+  - ihentai.netlify.app
+  - ihentai.eu.org
+  
+  - cinevsub.netlify.app
+  - cinevsub.eu.org
+  - cinevsub.pages.dev
+  - cinevsub.nuxt.dev
