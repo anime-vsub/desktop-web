@@ -1,16 +1,25 @@
 /* eslint-disable camelcase --
    wasm-bindgen exports keep their Rust snake_case names */
 import initWasm, {
+  build_playlist_url,
+  capture_agent_script,
+  capture_profile,
+  classify_response,
   core_unlock,
+  decrypt_playlist_from_headers,
   decrypt_playlist_text,
   decrypt_segment_url,
   descramble_content,
   eval_pv,
   extract_avs_kw,
+  extract_player_info,
   install_panic_hook,
+  looks_like_adblock_warning,
   make_seg_proof,
   parse_envelope,
+  playlist_key_slots,
   seg_key_id,
+  seg_key_request_headers,
   unwrap_seg_key
 } from "./avs-core-pkg/avs_core.js"
 import { AVS_SECRET_EVEN, AVS_SECRET_ODD } from "./avs-secret"
@@ -59,20 +68,24 @@ async function loadWasmBytes(): Promise<Uint8Array | ArrayBuffer> {
     // from disk. The specifier is assembled at runtime so browser
     // builds do not try to bundle a Node builtin.
     const specifier = ["node", "fs"].join(":")
-    const fs = (await import(/* @vite-ignore */ specifier)) as typeof import("fs")
-    const path = (await import(/* @vite-ignore */ ["node", "path"].join(":"))) as typeof import("path")
+    const fs = (await import(
+      /* @vite-ignore */ specifier
+    )) as typeof import("fs")
+    const path = (await import(
+      /* @vite-ignore */ ["node", "path"].join(":")
+    )) as typeof import("path")
     return fs.readFileSync(
       path.join(process.cwd(), "public/avs-core", AVS_WASM_FILE)
     )
   }
-  const basePath =
-    (import.meta.env.BASE_URL as string | undefined) ?? "/"
+  const basePath = (import.meta.env.BASE_URL as string | undefined) ?? "/"
   const url = new URL(
     `avs-core/${AVS_WASM_FILE}`,
     new URL(basePath, window.location.origin)
   )
   const response = await fetch(url)
-  if (!response.ok) throw new Error(`avs-core wasm fetch failed: ${response.status}`)
+  if (!response.ok)
+    throw new Error(`avs-core wasm fetch failed: ${response.status}`)
   return response.arrayBuffer()
 }
 
@@ -199,4 +212,101 @@ export function unwrapSegKey(
 
 export function descrambleContent(content: string, etag: string): string {
   return descramble_content(content, etag)
+}
+
+export interface PlayerInfo {
+  id: string | null
+  sid: string | null
+  token: string | null
+  avsSk: string | null
+  avsKw: string | null
+  harden: boolean
+  hardenShadow: boolean
+}
+
+function emptyPlayerInfo(): PlayerInfo {
+  return {
+    id: null,
+    sid: null,
+    token: null,
+    avsSk: null,
+    avsKw: null,
+    harden: false,
+    hardenShadow: false
+  }
+}
+
+/** Extract player id/tokens/kw/hardening flags from player HTML. */
+export function extractPlayerInfo(html: string): PlayerInfo {
+  const raw = extract_player_info(html)
+  if (!raw) return emptyPlayerInfo()
+  return JSON.parse(raw) as PlayerInfo
+}
+
+export interface PlaylistKeySlot {
+  uri: string
+  index: number
+  segId: string
+}
+
+/** Unique seg-key groups in first-seen playlist order. */
+export function playlistKeySlots(text: string): PlaylistKeySlot[] {
+  return JSON.parse(playlist_key_slots(text)) as PlaylistKeySlot[]
+}
+
+export function buildPlaylistUrl(
+  playerUrl: string,
+  fileId: string,
+  token: string,
+  pv: string
+): string {
+  return build_playlist_url(playerUrl, fileId, token, pv)
+}
+
+export function decryptPlaylistFromHeaders(args: {
+  body: string
+  headers: Record<string, string>
+  harden: boolean
+  hardenShadow: boolean
+  origin: string
+}): string {
+  return decrypt_playlist_from_headers(
+    args.body,
+    JSON.stringify(args.headers ?? {}),
+    args.harden,
+    args.hardenShadow,
+    args.origin
+  )
+}
+
+export function segKeyRequestHeaders(
+  proof?: string,
+  env?: string
+): Record<string, string> {
+  return JSON.parse(
+    seg_key_request_headers(proof || undefined, env || undefined)
+  ) as Record<string, string>
+}
+
+export function classifyResponse(
+  status: number,
+  headers: Record<string, string>,
+  body: string
+): "ok" | "cloudflare" | "needs-js" {
+  return classify_response(status, JSON.stringify(headers ?? {}), body) as
+    | "ok"
+    | "cloudflare"
+    | "needs-js"
+}
+
+export function looksLikeAdblockWarning(text: string): boolean {
+  return looks_like_adblock_warning(text)
+}
+
+export function captureProfile(): string {
+  return capture_profile()
+}
+
+export function captureAgentScript(): string {
+  return capture_agent_script()
 }

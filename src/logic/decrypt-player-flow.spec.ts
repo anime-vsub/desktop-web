@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => {
   return {
     store,
     httpGet: vi.fn(),
-    decryptPlaylistText: vi.fn(),
+    decryptPlaylistFromHeaders: vi.fn(),
     makeSegProof: vi.fn(() => "proofHalf1B64.proofHalf2"),
     segKeyId: vi.fn((url: string) => {
       const match = url.match(/\/seg-key\/([^/?#]+)/)
@@ -16,8 +16,7 @@ const mocks = vi.hoisted(() => {
         resp.length === 16 ? resp : undefined
     ),
     extractAvsKw: vi.fn(),
-    evalPv: vi.fn(),
-    parseEnvelope: vi.fn()
+    evalPv: vi.fn()
   }
 })
 
@@ -41,13 +40,50 @@ vi.mock("idb-keyval", () => ({
 
 vi.mock("./avs-wasm", () => ({
   initAvsCore: vi.fn(async () => true),
-  decryptPlaylistText: mocks.decryptPlaylistText,
+  decryptPlaylistFromHeaders: mocks.decryptPlaylistFromHeaders,
   decryptSegmentUrlWasm: vi.fn((url: string) => url),
   descrambleContent: vi.fn((text: string) => text),
   evalPv: mocks.evalPv,
-  extractAvsKw: mocks.extractAvsKw,
+  extractPlayerInfo: vi.fn((html: string) => {
+    const id = /const id = "([^"]+)"/.exec(html)?.[1] ?? null
+    const token = /avsToken = "([^"]+)"/.exec(html)?.[1] ?? null
+    return {
+      id,
+      sid: null,
+      token,
+      avsSk: token,
+      avsKw: mocks.extractAvsKw(html) ?? null,
+      harden: true,
+      hardenShadow: true
+    }
+  }),
   makeSegProof: mocks.makeSegProof,
-  parseEnvelope: mocks.parseEnvelope,
+  playlistKeySlots: vi.fn((text: string) => {
+    const seen = new Map<string, number>()
+    const slots: { uri: string; index: number; segId: string }[] = []
+    for (const match of text.matchAll(/#EXT-X-KEY:[^\n]*URI="([^"]+)"/g)) {
+      const uri = match[1]
+      if (seen.has(uri)) continue
+      const index = slots.length
+      seen.set(uri, index)
+      slots.push({
+        uri,
+        index,
+        segId: mocks.segKeyId(uri) ?? ""
+      })
+    }
+    return slots
+  }),
+  buildPlaylistUrl: vi.fn(
+    (playerUrl: string, fileId: string, token: string, pv: string) => {
+      const origin = new URL(playerUrl).origin
+      return `${origin}/playlist/${fileId}/playlist.m3u8?token=${encodeURIComponent(token)}&pv=${encodeURIComponent(pv)}`
+    }
+  ),
+  segKeyRequestHeaders: vi.fn((proof?: string, env?: string) => ({
+    ...(proof ? { "X-Seg-Proof": proof } : {}),
+    ...(env ? { "X-Client-Env": env } : {})
+  })),
   segKeyId: mocks.segKeyId,
   unwrapSegKey: mocks.unwrapSegKey
 }))
@@ -143,10 +179,9 @@ beforeEach(() => {
   mocks.store.clear()
   localStore.clear()
   mocks.httpGet.mockReset()
-  mocks.decryptPlaylistText.mockReset()
+  mocks.decryptPlaylistFromHeaders.mockReset()
   mocks.extractAvsKw.mockReset()
   mocks.evalPv.mockReset()
-  mocks.parseEnvelope.mockReset()
   mocks.makeSegProof.mockClear()
   mocks.segKeyId.mockClear()
   mocks.unwrapSegKey.mockClear()
@@ -156,7 +191,7 @@ beforeEach(() => {
 describe("resolvePlayerPlaylist live capture", () => {
   test("fetches playlist and seg-keys in the rendered session", async () => {
     const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n#EXTINF:5,\n/hls/${FILE_ID}.ts?e=x&i=0\n`
-    mocks.decryptPlaylistText.mockReturnValue(decrypted)
+    mocks.decryptPlaylistFromHeaders.mockReturnValue(decrypted)
     mocks.httpGet.mockImplementation(
       async (request: {
         playerCapture?: {
@@ -195,13 +230,16 @@ describe("resolvePlayerPlaylist live capture", () => {
     const result = await resolvePlayerPlaylist(PLAYER_URL)
     expect(result).toContain("blob:")
     expect(result).not.toContain(SEG_KEY_URI)
-    expect(mocks.decryptPlaylistText).toHaveBeenCalledWith(
+    expect(mocks.decryptPlaylistFromHeaders).toHaveBeenCalledWith(
       expect.objectContaining({
         body: "encrypted-playlist-body",
-        stag: "tag",
-        etag: "node",
-        custom: "anon",
-        id: "1",
+        headers: expect.objectContaining({
+          "x-edge-tag": "tag",
+          "x-cache-node": "node",
+          "x-proxy-digest": "anon",
+          "x-request-trace": "1",
+          "x-client-env": "env-hash-123456"
+        }),
         harden: true,
         hardenShadow: true,
         origin: "https://storage.googleapiscdn.com"
@@ -237,14 +275,14 @@ describe("resolvePlayerPlaylist live capture", () => {
     const result = await resolvePlayerPlaylist(PLAYER_URL)
     expect(result).toContain("blob:")
     expect(mocks.httpGet).not.toHaveBeenCalled()
-    expect(mocks.decryptPlaylistText).not.toHaveBeenCalled()
+    expect(mocks.decryptPlaylistFromHeaders).not.toHaveBeenCalled()
   })
 
   test("rotated session kw retries a fresh live capture", async () => {
     const fileId = "1123456789abcdef01234567"
     const url = playerUrl(fileId)
     const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n`
-    mocks.decryptPlaylistText.mockReturnValue(decrypted)
+    mocks.decryptPlaylistFromHeaders.mockReturnValue(decrypted)
     const expectedKws: (string | undefined)[] = []
     let playlistCount = 0
     mocks.httpGet.mockImplementation(
@@ -305,7 +343,7 @@ describe("resolvePlayerPlaylist live capture", () => {
     const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n`
     mocks.evalPv.mockReturnValue({ pv: "pv-value", sk: "sk-value" })
     mocks.extractAvsKw.mockReturnValue("kw-http")
-    mocks.decryptPlaylistText.mockReturnValue(decrypted)
+    mocks.decryptPlaylistFromHeaders.mockReturnValue(decrypted)
     const playlistKeysBefore = mocks.store.size
     mocks.httpGet.mockImplementation(
       async (request: {
@@ -363,11 +401,14 @@ describe("resolvePlayerPlaylist live capture", () => {
     expect(playlistKeysBefore).toBe(0)
     expect(result).toContain("blob:")
     expect(result).not.toContain(SEG_KEY_URI)
-    expect(mocks.decryptPlaylistText).toHaveBeenCalledWith(
+    expect(mocks.decryptPlaylistFromHeaders).toHaveBeenCalledWith(
       expect.objectContaining({
-        stag: "stag",
-        etag: "etag",
-        id: "7",
+        headers: expect.objectContaining({
+          "x-edge-tag": "stag",
+          "x-cache-node": "etag",
+          "x-request-trace": "7",
+          "x-client-env": "env-http-1"
+        }),
         origin: "https://storage.googleapiscdn.com"
       })
     )
@@ -380,7 +421,7 @@ describe("resolvePlayerPlaylist live capture", () => {
     const fileId = "3123456789abcdef01234567"
     const url = playerUrl(fileId)
     const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n`
-    mocks.decryptPlaylistText.mockReturnValue(decrypted)
+    mocks.decryptPlaylistFromHeaders.mockReturnValue(decrypted)
     mocks.evalPv.mockReturnValue(undefined)
     mocks.httpGet.mockImplementation(
       async (request: { url: string; playerCapture?: { action?: string } }) => {
@@ -420,7 +461,7 @@ describe("resolvePlayerPlaylist live capture", () => {
     const fileId = "4123456789abcdef01234567"
     const url = playerUrl(fileId)
     const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n`
-    mocks.decryptPlaylistText.mockReturnValue(decrypted)
+    mocks.decryptPlaylistFromHeaders.mockReturnValue(decrypted)
     const expired = Date.now() - 1_000
     mocks.store.set("avs-playlist-v1:expired1", {
       kw: "old",
@@ -482,7 +523,7 @@ describe("resolvePlayerPlaylist live capture", () => {
 #EXTINF:5,
 /hls/${fileId}.ts?e=x&i=1
 `
-    mocks.decryptPlaylistText.mockReturnValue(decrypted)
+    mocks.decryptPlaylistFromHeaders.mockReturnValue(decrypted)
     const segKeyRequests: { url: string; proof?: string; env?: string }[][] = []
     mocks.httpGet.mockImplementation(
       async (request: {

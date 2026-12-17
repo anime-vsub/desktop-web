@@ -12,5 +12,9 @@
     "esModuleInterop": true,
     "lib": ["esnext", "DOM"]
   },
-  "exclude": ["node_modules", "src/logic/extension-helper"]
+  "exclude": [
+    "node_modules",
+    "src/logic/avs-core",
+    "src/logic/extension-helper"
+  ]
 }

@@ -8,14 +8,15 @@ import {
 } from "idb-keyval"
 
 import {
-  decryptPlaylistText,
+  buildPlaylistUrl,
+  decryptPlaylistFromHeaders,
   decryptSegmentUrlWasm,
   evalPv,
-  extractAvsKw,
+  extractPlayerInfo,
   initAvsCore,
   makeSegProof,
-  parseEnvelope,
-  segKeyId,
+  playlistKeySlots,
+  segKeyRequestHeaders,
   unwrapSegKey
 } from "./avs-wasm"
 
@@ -246,21 +247,9 @@ interface StreamKeySlot {
 }
 
 function extractStreamKeySlots(text: string): StreamKeySlot[] {
-  const keyUris = [...text.matchAll(/#EXT-X-KEY:[^\n]*URI="([^"]+)"/g)].map(
-    (match) => match[1] ?? ""
-  )
-  const slots: StreamKeySlot[] = []
-  const seen = new Set<string>()
-  for (const uri of keyUris) {
-    const segId = segKeyId(uri)
-    // A playlist may repeat the same key declaration for every
-    // segment; resolve and cache it once per unique key-group URI,
-    // matching Android's key-group index behavior.
-    if (!segId || seen.has(uri)) continue
-    seen.add(uri)
-    slots.push({ uri, index: slots.length, segId })
-  }
-  return slots
+  // A playlist may repeat the same key declaration for every
+  // segment; avs-core deduplicates unique key-group URIs in order.
+  return playlistKeySlots(text)
 }
 
 function safeFileId(fileId: string): string {
@@ -504,12 +493,9 @@ async function fetchSegKeyBytesForSlot(
   const half1 = proof.split(".")[0] ?? ""
 
   const headers = {
-    "X-Seg-Proof": proof,
+    ...segKeyRequestHeaders(proof, clientEnvHash ?? undefined),
     Referer: `${origin}/`,
-    Accept: "*/*",
-    // The loader sends its fingerprint env hash on seg-key requests
-    // too; include it when a rendered session has provided one.
-    ...(clientEnvHash ? { "X-Client-Env": clientEnvHash } : {})
+    Accept: "*/*"
   }
 
   const unwrap = (resp: Uint8Array) => {
@@ -603,39 +589,6 @@ async function closeLiveCaptureSession(playerUrl: string): Promise<void> {
   await invokePlayerCapture(playerUrl, { action: "close" })
 }
 
-function decryptPlaylistFromHeaders(
-  body: string,
-  headers: Record<string, string>,
-  harden: boolean,
-  hardenShadow: boolean,
-  origin: string
-): string {
-  const envelope = headers["x-envelope"] ?? ""
-  let stag: string, etag: string, envId: string, custom: string
-  if (envelope) {
-    const parsed = parseEnvelope(envelope)
-    stag = parsed.stag
-    etag = parsed.etag
-    envId = parsed.id
-    custom = parsed.custom
-  } else {
-    stag = headers["x-edge-tag"] ?? ""
-    etag = headers["x-cache-node"] ?? ""
-    envId = headers["x-request-trace"] ?? "0"
-    custom = decodeURIComponent(headers["x-proxy-digest"] ?? "anon")
-  }
-  return decryptPlaylistText({
-    body,
-    stag,
-    etag,
-    custom,
-    id: envId,
-    harden,
-    hardenShadow,
-    origin
-  })
-}
-
 function fileIdFromPlaylistUrl(playlistUrl: string): string {
   try {
     const match = new URL(playlistUrl).pathname.match(/\/playlist\/([^/]+)\//)
@@ -655,13 +608,13 @@ async function processCapturedPlaylist(
   const origin = captured.origin || playerOrigin
   let decrypted: string
   try {
-    decrypted = decryptPlaylistFromHeaders(
-      captured.body,
-      captured.headers,
-      captured.harden,
-      captured.hardenShadow,
+    decrypted = decryptPlaylistFromHeaders({
+      body: captured.body,
+      headers: captured.headers,
+      harden: captured.harden,
+      hardenShadow: captured.hardenShadow,
       origin
-    )
+    })
   } catch (error) {
     console.warn("[avs] live playlist decrypt failed:", error)
     return null
@@ -883,21 +836,13 @@ async function resolvePlayerPlaylistViaHttp(
     throw new Error(`player fetch failed: ${status} ${html.slice(0, 300)}`)
   }
 
-  const id =
-    html.match(/const\s+id\s*=\s*"([^"]+)"/)?.[1] ??
-    html.match(/\bid\s*=\s*"([0-9a-f]{16,})"/i)?.[1]
+  const info = extractPlayerInfo(html)
+  const id = info.id
   if (!id) throw new Error("player fetch failed: không tìm thấy id player")
 
-  const fc = btoa(new URL(playerUrl).host)
-
-  const harden = /_avsCryptoHarden\s+=\s+true/.test(html)
-  const hardenShadow = /_avsCryptoHardenShadow\s+=\s+true/.test(html)
-  const rawAvsSk =
-    html
-      .match(/avsToken\s=\s*"([^"]*)"(?:\s*\+\s*"([^"]*)")*/)
-      ?.slice(1)
-      .filter(Boolean)
-      .join("") ?? ""
+  const harden = info.harden
+  const hardenShadow = info.hardenShadow
+  const rawAvsSk = info.avsSk ?? ""
   const queryToken = new URL(playerUrl).searchParams.get("token") ?? ""
 
   // Primary: avs-core evaluates the player's inline script itself.
@@ -951,23 +896,24 @@ async function resolvePlayerPlaylistViaHttp(
   // When pv came from harvested tab globals, their kw matches.
   let kw: string | undefined
   try {
+    const kwInfo = extractPlayerInfo(html)
     kw = pvFromEval
-      ? extractAvsKw(html)
-      : headers["x-avs-kw"] || extractAvsKw(html)
+      ? (kwInfo.avsKw ?? undefined)
+      : headers["x-avs-kw"] || kwInfo.avsKw || undefined
   } catch {
     kw = headers["x-avs-kw"]
   }
   let kwFromTab = !pvFromEval && Boolean(headers["x-avs-kw"])
 
-  const urlPlaylist = new URL(playerUrl)
-  urlPlaylist.pathname = `/playlist/${id}/playlist.m3u8`
-  urlPlaylist.search = new URLSearchParams({
-    token: transformedSk || headers["x-avs-sk"] || rawAvsSk || queryToken,
-    fc,
-    pv
-  }).toString()
+  const buildPlaylist = (): string =>
+    buildPlaylistUrl(
+      playerUrl,
+      id,
+      transformedSk || headers["x-avs-sk"] || rawAvsSk || queryToken,
+      pv as string
+    )
 
-  let playlistUrl = urlPlaylist.toString()
+  let playlistUrl = buildPlaylist()
   let playlistHeadersInit = clientEnvHash
     ? { "X-Client-Env": clientEnvHash }
     : undefined
@@ -1023,12 +969,7 @@ async function resolvePlayerPlaylistViaHttp(
         setClientEnvHash(warm.headers["x-client-env"])
         playlistHeadersInit = { "X-Client-Env": clientEnvHash as string }
       }
-      urlPlaylist.search = new URLSearchParams({
-        token: transformedSk || headers["x-avs-sk"] || rawAvsSk || queryToken,
-        fc,
-        pv
-      }).toString()
-      playlistUrl = urlPlaylist.toString()
+      playlistUrl = buildPlaylist()
     }
     playlistResult = await fetchViaExtensionRetry(playlistUrl, {
       headers: playlistHeadersInit
@@ -1044,14 +985,14 @@ async function resolvePlayerPlaylistViaHttp(
 
   setClientEnvHash(plHeaders["x-client-env"])
 
-  const origin = urlPlaylist.origin
-  const decrypted = decryptPlaylistFromHeaders(
+  const origin = new URL(playlistUrl).origin
+  const decrypted = decryptPlaylistFromHeaders({
     body,
-    plHeaders,
+    headers: plHeaders,
     harden,
     hardenShadow,
     origin
-  )
+  })
 
   // Resolve seg-keys now (like Android): use cached keys, then
   // proof fetch, then harvest the rendered tab kw and retry once.
