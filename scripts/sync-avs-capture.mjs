@@ -50,12 +50,8 @@ export interface CaptureProfile {
     playerGlobal: string
     playerMethods: string[]
     playerItemFields: string[]
-    nudgeSelector: string
-    nudgePlayMethod: string
     playerPauseMethod: string
-    maxNudgeTries: number
-    idleWaitMs: number
-    minNudgeIntervalMs: number
+    playerMuteMethod: string
     pauseIntervalMs: number
     mediaSelector: string
   }
