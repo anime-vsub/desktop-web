@@ -114,6 +114,47 @@
               {{ t("tag-_val", [item.name.replace(/ /, "_")]) }}
             </router-link>
           </div>
+
+          <div class="flex items-center mt-4 gap-2">
+            <q-btn
+              no-caps
+              rounded
+              unelevated
+              class="bg-[rgba(113,113,113,0.3)] text-weight-normal"
+              :disable="follow.isLoading.value"
+              @click.prevent.stop="follow.toggle()"
+            >
+              <q-spinner v-if="follow.isLoading.value" size="18px" />
+              <Icon
+                v-else
+                :icon="
+                  follow.followed.value
+                    ? 'material-symbols:bookmark-added-rounded'
+                    : 'material-symbols:bookmark-add-outline-rounded'
+                "
+                width="22"
+                height="22"
+              />
+              <span class="text-[13px] ml-1">{{
+                follow.isLoading.value
+                  ? t("dang-kiem-tra-theo-doi")
+                  : follow.followed.value
+                    ? t("bo-theo-doi")
+                    : t("theo-doi")
+              }}</span>
+            </q-btn>
+            <router-link :to="data.path" class="no-underline">
+              <q-btn
+                no-caps
+                rounded
+                unelevated
+                color="main"
+                class="text-weight-medium"
+              >
+                {{ t("xem-ngay") }}
+              </q-btn>
+            </router-link>
+          </div>
         </q-card-section>
       </q-card>
     </q-menu>
@@ -121,17 +162,19 @@
 </template>
 
 <script lang="ts" setup>
+import { Icon } from "@iconify/vue"
 import type { MaybeComputedRef } from "@vueuse/core"
 import { useElementHover } from "@vueuse/core"
 import BottomBlur from "components/BottomBlur.vue"
 import QImgCustom from "components/QImgCustom"
 import type { QImg } from "quasar"
-import { debounce, QCard, QCardSection, QMenu } from "quasar"
+import { debounce, QBtn, QCard, QCardSection, QMenu, QSpinner } from "quasar"
 import type { TPost } from "src/apis/parser/__helpers__/getInfoTPost"
 import dayjs from "src/logic/dayjs"
 import { forceHttp2 } from "src/logic/forceHttp2"
 import { formatView } from "src/logic/formatView"
 import ranks from "src/logic/ranks"
+import { getFilmId, useAnimeFollow } from "src/logic/use-anime-follow"
 import { ref, watch } from "vue"
 import { useI18n } from "vue-i18n"
 import { RouterLink } from "vue-router"
@@ -153,6 +196,13 @@ const imgRef = ref<QImg>()
 const cardMenuRef = ref<QCard>()
 
 const eventMouseoverCard = ref<Event | null>(null)
+
+const follow = useAnimeFollow(() => getFilmId(props.data.path))
+
+watch(menuRef, (menu) => {
+  if (!menu) return
+  menu.onShow(() => follow.initialize())
+})
 
 if (props.data.description) {
   const mouseInCard = useElementHover(
