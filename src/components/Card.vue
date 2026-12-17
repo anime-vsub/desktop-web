@@ -63,6 +63,7 @@
       touch-position
       class="bg-[rgba(20,22,27,0.98)] scrollbar-custom overflow-x-visible max-w-[280px] md:max-w-[320px]"
       @mouseover.stop
+      @show="follow.initialize()"
     >
       <q-card class="bg-transparent" ref="cardMenuRef">
         <q-card-section>
@@ -198,11 +199,6 @@ const cardMenuRef = ref<QCard>()
 const eventMouseoverCard = ref<Event | null>(null)
 
 const follow = useAnimeFollow(() => getFilmId(props.data.path))
-
-watch(menuRef, (menu) => {
-  if (!menu) return
-  menu.onShow(() => follow.initialize())
-})
 
 if (props.data.description) {
   const mouseInCard = useElementHover(
