@@ -5,6 +5,16 @@ import scrollSnap from "windicss/plugin/scroll-snap"
 
 export default defineConfig({
   darkMode: "class",
+  extract: {
+    exclude: [
+      "node_modules",
+      ".git",
+      "windi.config.{ts,js}",
+      "tailwind.config.{ts,js}",
+      "**/node_modules/**",
+      "**/target/**"
+    ]
+  },
   plugins: [lineClamp, scrollSnap, forms],
   safelist: [
     "children:!px-0",
