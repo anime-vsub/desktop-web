@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest"
 
+import { getClientEnvHash, resolvePlayerPlaylist } from "./decrypt-player"
+
 const mocks = vi.hoisted(() => {
   const store = new Map<string, unknown>()
   return {
@@ -87,8 +89,6 @@ vi.mock("./avs-wasm", () => ({
   segKeyId: mocks.segKeyId,
   unwrapSegKey: mocks.unwrapSegKey
 }))
-
-import { getClientEnvHash, resolvePlayerPlaylist } from "./decrypt-player"
 
 const FILE_ID = "0123456789abcdef01234567"
 const PLAYER_URL = `https://storage.googleapiscdn.com/player/${FILE_ID}?token=abc`
