@@ -6,4 +6,4 @@
  * MainLayout compares against this value, and the install screen prints it,
  * so a single source avoids the two drifting apart.
  */
-export const REQUIRED_EXTENSION_VERSION = "1.2.0"
+export const REQUIRED_EXTENSION_VERSION = "1.2.1"
