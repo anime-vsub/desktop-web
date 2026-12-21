@@ -1,3 +1,9 @@
+## [1.12.1](https://github.com/anime-vsub/desktop-web/compare/v1.12.0...v1.12.1) (2026-12-21)
+
+### Bug Fixes
+
+* **player:** validate seg-keys and support v2 proof clock ([3eb7d72](https://github.com/anime-vsub/desktop-web/commit/3eb7d72a47d69dcfccd5c710ab161f85109e9972))
+
 # [1.12.0](https://github.com/anime-vsub/desktop-web/compare/v1.11.3...v1.12.0) (2026-12-17)
 
 ### Bug Fixes
