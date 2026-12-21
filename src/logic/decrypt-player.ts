@@ -16,8 +16,11 @@ import {
   initAvsCore,
   makeSegProof,
   playlistKeySlots,
+  segKeyB3,
   segKeyRequestHeaders,
-  unwrapSegKey
+  segProofHalf1,
+  unwrapSegKey,
+  validateMediaKey
 } from "./avs-wasm"
 
 /**
@@ -57,6 +60,7 @@ interface LiveCapturePlaylist {
   body: string
   headers: Record<string, string>
   kw: string
+  kwT?: unknown
   envHash: string
   origin: string
   playlistUrl: string
@@ -214,6 +218,11 @@ function base64ToBytes(value: string): Uint8Array {
   return bytes
 }
 
+interface KwClock {
+  serverEpoch: number | null
+  loadMs: number | null
+}
+
 /**
  * Harvest the authoritative seg-key wrap key from a rendered player
  * tab's page globals (`window._avsKw`, surfaced as `x-avs-kw`). The
@@ -223,11 +232,29 @@ function base64ToBytes(value: string): Uint8Array {
  * worse, wrapped keys that unwrap to the wrong AES key and garbage
  * plaintext). Returns undefined when no tab harvest is available.
  */
-async function harvestTabKw(playerUrl: string): Promise<string | undefined> {
+async function harvestTabKw(
+  playerUrl: string
+): Promise<{ kw?: string; clock: KwClock } | undefined> {
   try {
     const res = await fetchViaExtension(playerUrl, { forceTab: true })
     setClientEnvHash(res.headers["x-client-env"])
-    return res.headers["x-avs-kw"] || undefined
+    const clock: KwClock = {
+      serverEpoch: null,
+      loadMs: Date.now()
+    }
+    if (typeof res.data === "string") {
+      try {
+        const info = extractPlayerInfo(res.data)
+        clock.serverEpoch = info.avsKwT ?? null
+        clock.loadMs = info.avsKwTLoadMs ?? clock.loadMs
+      } catch {
+        // Keep the fetch clock when the HTML cannot be parsed.
+      }
+    }
+    return {
+      kw: res.headers["x-avs-kw"] || undefined,
+      clock
+    }
   } catch {
     return undefined
   }
@@ -250,6 +277,136 @@ function extractStreamKeySlots(text: string): StreamKeySlot[] {
   // A playlist may repeat the same key declaration for every
   // segment; avs-core deduplicates unique key-group URIs in order.
   return playlistKeySlots(text)
+}
+
+/** Normalize the live page's `_avsKwT = [serverEpoch, loadMs]` value. */
+function parseKwT(value: unknown): KwClock {
+  if (Array.isArray(value)) {
+    const serverEpoch = Number(value[0])
+    const loadMs = Number(value[1])
+    return {
+      serverEpoch:
+        Number.isFinite(serverEpoch) && serverEpoch > 0 ? serverEpoch : null,
+      loadMs: Number.isFinite(loadMs) && loadMs > 0 ? loadMs : null
+    }
+  }
+  if (typeof value === "string" && value.trim()) {
+    try {
+      return parseKwT(JSON.parse(value))
+    } catch {
+      // Fall through to the missing-clock result.
+    }
+  }
+  return { serverEpoch: null, loadMs: null }
+}
+
+function proofForSegId(
+  kwBytes: Uint8Array,
+  segId: string,
+  b3: string
+): { proof: string; half1: string } {
+  const nonce = crypto.getRandomValues(new Uint8Array(16))
+  const proof = makeSegProof(kwBytes, segId, nonce, b3)
+  return { proof, half1: segProofHalf1(proof, b3) }
+}
+
+/** First media segment line that follows a playlist key URI. */
+function segmentUriForKey(playlist: string, keyUri: string): string | null {
+  let activeKey = ""
+  for (const raw of playlist.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line) continue
+    if (line.startsWith("#EXT-X-KEY")) {
+      const match = /URI="([^"]+)"/.exec(line)
+      activeKey = match?.[1] ?? ""
+      continue
+    }
+    if (line.startsWith("#")) continue
+    if (activeKey === keyUri) return line
+  }
+  return null
+}
+
+function resolveSegmentUrlForValidation(
+  rawSegment: string,
+  baseUrl: string
+): string {
+  let segmentUrl = rawSegment
+  try {
+    const decrypted = decryptSegmentUrlWasm(rawSegment)
+    if (decrypted) segmentUrl = decrypted
+  } catch {
+    // Keep the raw segment URL when placeholder decryption fails.
+  }
+  if (!/^https?:\/\//i.test(segmentUrl)) {
+    try {
+      segmentUrl = new URL(segmentUrl, baseUrl).href
+    } catch {
+      // Keep the relative URL for the fetch attempt.
+    }
+  }
+  return segmentUrl
+}
+
+async function fetchSegmentHead(
+  url: string,
+  env: string | undefined
+): Promise<Uint8Array | null> {
+  const headers: Record<string, string> = {
+    Accept: "*/*",
+    Range: "bytes=0-1279"
+  }
+  if (env) headers["X-Client-Env"] = env
+  for (const forceTab of [false, true]) {
+    try {
+      const res = await fetchViaExtension(url, {
+        forceTab,
+        headers,
+        responseType: "arraybuffer"
+      })
+      if (res.status >= 200 && res.status < 300) {
+        const bytes =
+          res.data instanceof ArrayBuffer
+            ? new Uint8Array(res.data)
+            : base64ToBytes(String(res.data))
+        if (bytes.length) return bytes
+      }
+    } catch {
+      // Try the next transport before rejecting the key.
+    }
+  }
+  return null
+}
+
+/**
+ * Verify freshly fetched keys decrypt their playlist's first segment
+ * to real media. Decoy keys produce random plaintext and are dropped
+ * before they can be cached or handed to the player.
+ */
+async function validateFetchedKeys(
+  playlist: string,
+  playlistUrl: string,
+  slots: StreamKeySlot[],
+  keys: Map<number, Uint8Array>,
+  env: string | undefined
+): Promise<Map<number, Uint8Array>> {
+  const validated = new Map<number, Uint8Array>()
+  for (const slot of slots) {
+    const key = keys.get(slot.index)
+    if (!key) continue
+    const rawSegment = segmentUriForKey(playlist, slot.uri)
+    if (!rawSegment) continue
+    const segmentUrl = resolveSegmentUrlForValidation(rawSegment, playlistUrl)
+    const head = await fetchSegmentHead(segmentUrl, env)
+    if (!head || !validateMediaKey(key, head)) {
+      console.warn(
+        `[avs] seg-key failed segment validation for slot ${slot.index}`
+      )
+      continue
+    }
+    validated.set(slot.index, key)
+  }
+  return validated
 }
 
 function safeFileId(fileId: string): string {
@@ -301,14 +458,14 @@ function blobUrlForKey(
 // decryption. Entries live for 60 days; an expired seg-key token
 // inside a cached playlist self-invalidates on use (key fetch
 // fails, entry dropped, full flow reruns).
-const PLAYLIST_CACHE_PREFIX = "avs-playlist-v1:"
+const PLAYLIST_CACHE_PREFIX = "avs-playlist-v2:"
 const PLAYLIST_CACHE_MAX = 20
 const PLAYLIST_CACHE_TTL_MS = 60 * 24 * 60 * 60 * 1000
 
 // Per-file + key-group-index seg-key cache. Keys are tiny (16
 // bytes) and stable across sessions, but the cache is still bounded
 // and pruned on write so IndexedDB usage cannot grow without limit.
-const SEG_KEY_CACHE_PREFIX = "avs-segkey-v1:"
+const SEG_KEY_CACHE_PREFIX = "avs-segkey-v2:"
 const SEG_KEY_CACHE_MAX = 2000
 const SEG_KEY_CACHE_TTL_MS = 60 * 24 * 60 * 60 * 1000
 
@@ -317,6 +474,9 @@ interface CachedPlaylist {
   text: string
   exp: number
   ts: number
+  kwServerEpoch?: number | null
+  kwLoadMs?: number | null
+  playlistUrl?: string
 }
 
 interface CachedSegKey {
@@ -345,7 +505,12 @@ async function readCachedPlaylist(id: string): Promise<CachedPlaylist | null> {
 async function writeCachedPlaylist(
   id: string,
   kw: string,
-  text: string
+  text: string,
+  kwClock?: {
+    serverEpoch: number | null
+    loadMs: number | null
+    playlistUrl?: string
+  }
 ): Promise<void> {
   try {
     const now = Date.now()
@@ -353,7 +518,10 @@ async function writeCachedPlaylist(
       kw,
       text,
       exp: now + PLAYLIST_CACHE_TTL_MS,
-      ts: now
+      ts: now,
+      kwServerEpoch: kwClock?.serverEpoch ?? null,
+      kwLoadMs: kwClock?.loadMs ?? null,
+      playlistUrl: kwClock?.playlistUrl
     }
     await idbSet(PLAYLIST_CACHE_PREFIX + id, entry)
     // Prune expired entries and oldest entries beyond the cap.
@@ -484,13 +652,12 @@ async function fetchSegKeyBytesForSlot(
   uri: string,
   segId: string,
   kw: string,
+  b3: string,
   origin: string
 ): Promise<Uint8Array | null> {
   const kwBytes = new TextEncoder().encode(kw)
-  const nonce = crypto.getRandomValues(new Uint8Array(16))
-  const proof = makeSegProof(kwBytes, segId, nonce)
+  const { proof, half1 } = proofForSegId(kwBytes, segId, b3)
   if (!proof) return null
-  const half1 = proof.split(".")[0] ?? ""
 
   const headers = {
     ...segKeyRequestHeaders(proof, clientEnvHash ?? undefined),
@@ -499,7 +666,7 @@ async function fetchSegKeyBytesForSlot(
   }
 
   const unwrap = (resp: Uint8Array) => {
-    const key = unwrapSegKey(kwBytes, segId, half1, resp)
+    const key = unwrapSegKey(kwBytes, segId, half1, b3, resp)
     return key && key.length === 16 ? key : null
   }
 
@@ -540,6 +707,7 @@ async function fetchSegKeyBytesForSlot(
 async function fetchMissingKeysViaProof(
   slots: StreamKeySlot[],
   kw: string,
+  b3: string,
   origin: string
 ): Promise<Map<number, Uint8Array>> {
   const results = await Promise.all(
@@ -548,6 +716,7 @@ async function fetchMissingKeysViaProof(
         slot.uri,
         slot.segId,
         kw,
+        b3,
         origin
       )
       return key ? ([slot.index, key] as const) : null
@@ -620,16 +789,29 @@ async function processCapturedPlaylist(
     return null
   }
 
+  const parsedClock = parseKwT(captured.kwT)
+  const clock: KwClock & { playlistUrl?: string } = {
+    serverEpoch: parsedClock.serverEpoch,
+    loadMs: parsedClock.loadMs ?? Date.now(),
+    playlistUrl: captured.playlistUrl || undefined
+  }
+  const b3 = segKeyB3(clock.serverEpoch, clock.loadMs)
+
   const slots = extractStreamKeySlots(decrypted)
   const resolved = await resolveKeysFromCacheAndText(decrypted, slots, fileId)
   if (resolved.missing.length) {
     if (!captured.kw) return null
     const kwBytes = new TextEncoder().encode(captured.kw)
-    const proofEntries = resolved.missing.map((slot) => {
-      const nonce = crypto.getRandomValues(new Uint8Array(16))
-      const proof = makeSegProof(kwBytes, slot.segId, nonce)
-      return { slot, proof, half1: proof.split(".")[0] ?? "" }
-    })
+    const proofEntries: {
+      slot: StreamKeySlot
+      proof: string
+      half1: string
+    }[] = []
+    for (const slot of resolved.missing) {
+      const { proof, half1 } = proofForSegId(kwBytes, slot.segId, b3)
+      if (!proof) return null
+      proofEntries.push({ slot, proof, half1 })
+    }
     const env = captured.envHash || clientEnvHash || ""
     const captureResult = await invokePlayerCapture(playerUrl, {
       action: "segKeys",
@@ -657,6 +839,7 @@ async function processCapturedPlaylist(
           kwBytes,
           entry.slot.segId,
           entry.half1,
+          b3,
           base64ToBytes(result.data)
         )
         if (key && key.length === 16) fetchedKeys.set(entry.slot.index, key)
@@ -676,32 +859,42 @@ async function processCapturedPlaylist(
       const direct = await fetchMissingKeysViaProof(
         stillMissing,
         captured.kw,
+        b3,
         origin
       )
       for (const [index, key] of direct) fetchedKeys.set(index, key)
     }
     if (!fetchedKeys.size) return null
+    const playlistBase = captured.playlistUrl || `${origin}/`
+    const validatedKeys = await validateFetchedKeys(
+      decrypted,
+      playlistBase,
+      slots,
+      fetchedKeys,
+      env || undefined
+    )
+    if (!validatedKeys.size) return null
     await writeCachedSegKeys(
       resolved.missing
-        .filter((slot) => fetchedKeys.has(slot.index))
+        .filter((slot) => validatedKeys.has(slot.index))
         .map((slot) => ({
           fileId,
           index: slot.index,
-          key: fetchedKeys.get(slot.index) as Uint8Array
+          key: validatedKeys.get(slot.index) as Uint8Array
         }))
     )
     const finalResolved = await resolveKeysFromCacheAndText(
       decrypted,
       slots,
       fileId,
-      fetchedKeys
+      validatedKeys
     )
     if (finalResolved.missing.length) return null
-    await writeCachedPlaylist(fileId, captured.kw, decrypted)
+    await writeCachedPlaylist(fileId, captured.kw, decrypted, clock)
     return finalResolved.text
   }
 
-  await writeCachedPlaylist(fileId, captured.kw, decrypted)
+  await writeCachedPlaylist(fileId, captured.kw, decrypted, clock)
   return resolved.text
 }
 
@@ -782,28 +975,42 @@ export async function resolvePlayerPlaylist(
       // Try the proof fetch once with the cached kw; stale tokens
       // fail here and drop the entry so a fresh capture runs.
       if (cached.kw) {
+        const b3 = segKeyB3(
+          cached.kwServerEpoch ?? null,
+          cached.kwLoadMs ?? Date.now()
+        )
         const fetched = await fetchMissingKeysViaProof(
           resolved.missing,
           cached.kw,
+          b3,
           origin
         )
         if (fetched.size) {
-          await writeCachedSegKeys(
-            resolved.missing
-              .filter((slot) => fetched.has(slot.index))
-              .map((slot) => ({
-                fileId: urlFileId,
-                index: slot.index,
-                key: fetched.get(slot.index) as Uint8Array
-              }))
-          )
-          const retry = await resolveKeysFromCacheAndText(
+          const validated = await validateFetchedKeys(
             cached.text,
+            cached.playlistUrl || `${origin}/`,
             slots,
-            urlFileId,
-            fetched
+            fetched,
+            clientEnvHash ?? undefined
           )
-          if (!retry.missing.length) return retry.text
+          if (validated.size) {
+            await writeCachedSegKeys(
+              resolved.missing
+                .filter((slot) => validated.has(slot.index))
+                .map((slot) => ({
+                  fileId: urlFileId,
+                  index: slot.index,
+                  key: validated.get(slot.index) as Uint8Array
+                }))
+            )
+            const retry = await resolveKeysFromCacheAndText(
+              cached.text,
+              slots,
+              urlFileId,
+              validated
+            )
+            if (!retry.missing.length) return retry.text
+          }
         }
       }
       await deleteCachedPlaylist(urlFileId)
@@ -835,6 +1042,19 @@ async function resolvePlayerPlaylistViaHttp(
   if (status < 200 || status >= 300) {
     throw new Error(`player fetch failed: ${status} ${html.slice(0, 300)}`)
   }
+  const htmlFetchedAt = Date.now()
+  const readClock = (sourceHtml: string, fetchedAt: number): KwClock => {
+    try {
+      const extracted = extractPlayerInfo(sourceHtml)
+      return {
+        serverEpoch: extracted.avsKwT ?? null,
+        loadMs: extracted.avsKwTLoadMs ?? fetchedAt
+      }
+    } catch {
+      return { serverEpoch: null, loadMs: fetchedAt }
+    }
+  }
+  let kwClock = readClock(html, htmlFetchedAt)
 
   const info = extractPlayerInfo(html)
   const id = info.id
@@ -880,6 +1100,7 @@ async function resolvePlayerPlaylistViaHttp(
     if (tabRes.status >= 200 && tabRes.status < 300) {
       headers = { ...headers, ...tabRes.headers }
       html = tabRes.data as string
+      kwClock = readClock(html, Date.now())
       pv = headers["x-avs-pv"] || undefined
       transformedSk ??= headers["x-avs-sk"] || undefined
     }
@@ -897,6 +1118,10 @@ async function resolvePlayerPlaylistViaHttp(
   let kw: string | undefined
   try {
     const kwInfo = extractPlayerInfo(html)
+    kwClock = {
+      serverEpoch: kwInfo.avsKwT ?? kwClock.serverEpoch,
+      loadMs: kwInfo.avsKwTLoadMs ?? kwClock.loadMs
+    }
     kw = pvFromEval
       ? (kwInfo.avsKw ?? undefined)
       : headers["x-avs-kw"] || kwInfo.avsKw || undefined
@@ -959,6 +1184,10 @@ async function resolvePlayerPlaylistViaHttp(
       forceTab: true
     }).catch(() => null)
     if (warm && (warm.headers["x-avs-pv"] || warm.headers["x-avs-sk"])) {
+      if (typeof warm.data === "string") {
+        html = warm.data
+        kwClock = readClock(html, Date.now())
+      }
       if (warm.headers["x-avs-pv"]) pv = warm.headers["x-avs-pv"]
       if (warm.headers["x-avs-sk"]) transformedSk = warm.headers["x-avs-sk"]
       if (warm.headers["x-avs-kw"]) {
@@ -999,23 +1228,38 @@ async function resolvePlayerPlaylistViaHttp(
   const slots = extractStreamKeySlots(decrypted)
   let resolved = await resolveKeysFromCacheAndText(decrypted, slots, id)
   if (resolved.missing.length && kw) {
-    const fetched = await fetchMissingKeysViaProof(resolved.missing, kw, origin)
+    const b3 = segKeyB3(kwClock.serverEpoch, kwClock.loadMs)
+    const fetched = await fetchMissingKeysViaProof(
+      resolved.missing,
+      kw,
+      b3,
+      origin
+    )
     if (fetched.size) {
-      await writeCachedSegKeys(
-        resolved.missing
-          .filter((slot) => fetched.has(slot.index))
-          .map((slot) => ({
-            fileId: id,
-            index: slot.index,
-            key: fetched.get(slot.index) as Uint8Array
-          }))
-      )
-      resolved = await resolveKeysFromCacheAndText(
+      const validated = await validateFetchedKeys(
         decrypted,
+        playlistUrl,
         slots,
-        id,
-        fetched
+        fetched,
+        clientEnvHash ?? undefined
       )
+      if (validated.size) {
+        await writeCachedSegKeys(
+          resolved.missing
+            .filter((slot) => validated.has(slot.index))
+            .map((slot) => ({
+              fileId: id,
+              index: slot.index,
+              key: validated.get(slot.index) as Uint8Array
+            }))
+        )
+        resolved = await resolveKeysFromCacheAndText(
+          decrypted,
+          slots,
+          id,
+          validated
+        )
+      }
     }
   }
   if (resolved.missing.length && !kwFromTab) {
@@ -1023,34 +1267,46 @@ async function resolvePlayerPlaylistViaHttp(
     // per response and may not match the session the seg-key
     // tokens were minted for (proofs rejected). Harvest the
     // rendered tab's kw and retry once.
-    const tabKw = await harvestTabKw(playerUrl)
-    if (tabKw && tabKw !== kw) {
+    const tabInfo = await harvestTabKw(playerUrl)
+    if (tabInfo?.kw && tabInfo.kw !== kw) {
       console.warn(
         "[avs] seg-key proofs rejected with background kw, harvested kw from player tab"
       )
-      kw = tabKw
+      kw = tabInfo.kw
+      kwClock = tabInfo.clock
       kwFromTab = true
+      const b3 = segKeyB3(kwClock.serverEpoch, kwClock.loadMs)
       const fetched = await fetchMissingKeysViaProof(
         resolved.missing,
         kw,
+        b3,
         origin
       )
       if (fetched.size) {
-        await writeCachedSegKeys(
-          resolved.missing
-            .filter((slot) => fetched.has(slot.index))
-            .map((slot) => ({
-              fileId: id,
-              index: slot.index,
-              key: fetched.get(slot.index) as Uint8Array
-            }))
-        )
-        resolved = await resolveKeysFromCacheAndText(
+        const validated = await validateFetchedKeys(
           decrypted,
+          playlistUrl,
           slots,
-          id,
-          fetched
+          fetched,
+          clientEnvHash ?? undefined
         )
+        if (validated.size) {
+          await writeCachedSegKeys(
+            resolved.missing
+              .filter((slot) => validated.has(slot.index))
+              .map((slot) => ({
+                fileId: id,
+                index: slot.index,
+                key: validated.get(slot.index) as Uint8Array
+              }))
+          )
+          resolved = await resolveKeysFromCacheAndText(
+            decrypted,
+            slots,
+            id,
+            validated
+          )
+        }
       }
     }
   }
@@ -1075,7 +1331,10 @@ async function resolvePlayerPlaylistViaHttp(
   // cache when every key resolved: an unresolved playlist would
   // repeat the same failing proofs on every play.
   if (kw && resolved.missing.length === 0)
-    await writeCachedPlaylist(id, kw, decrypted)
+    await writeCachedPlaylist(id, kw, decrypted, {
+      ...kwClock,
+      playlistUrl
+    })
 
   return resolved.text
 }

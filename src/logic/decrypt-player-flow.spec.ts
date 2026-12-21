@@ -8,15 +8,24 @@ const mocks = vi.hoisted(() => {
     store,
     httpGet: vi.fn(),
     decryptPlaylistFromHeaders: vi.fn(),
-    makeSegProof: vi.fn(() => "proofHalf1B64.proofHalf2"),
+    makeSegProof: vi.fn(
+      (_kw: Uint8Array, _id: string, _nonce: Uint8Array, b3?: string) =>
+        b3 ? `2.${b3}.proofHalf1B64.proofHalf2` : "proofHalf1B64.proofHalf2"
+    ),
     segKeyId: vi.fn((url: string) => {
       const match = url.match(/\/seg-key\/([^/?#]+)/)
       return match?.[1]
     }),
     unwrapSegKey: vi.fn(
-      (_kw: Uint8Array, _id: string, _n: string, resp: Uint8Array) =>
-        resp.length === 16 ? resp : undefined
+      (
+        _kw: Uint8Array,
+        _id: string,
+        _n: string,
+        _b3: string,
+        resp: Uint8Array
+      ) => (resp.length === 16 ? resp : undefined)
     ),
+    validateMediaKey: vi.fn(() => true),
     extractAvsKw: vi.fn(),
     evalPv: vi.fn()
   }
@@ -55,11 +64,22 @@ vi.mock("./avs-wasm", () => ({
       token,
       avsSk: token,
       avsKw: mocks.extractAvsKw(html) ?? null,
+      avsKwT: null,
+      avsKwTLoadMs: null,
       harden: true,
       hardenShadow: true
     }
   }),
   makeSegProof: mocks.makeSegProof,
+  segKeyB3: vi.fn((serverEpoch: number | null | undefined) =>
+    serverEpoch ? "b3token" : ""
+  ),
+  segProofHalf1: vi.fn((proof: string, b3: string) => {
+    const parts = proof.split(".")
+    if (b3 && parts.length === 4 && parts[0] === "2") return parts[2] ?? ""
+    return parts[0] ?? ""
+  }),
+  validateMediaKey: mocks.validateMediaKey,
   playlistKeySlots: vi.fn((text: string) => {
     const seen = new Map<string, number>()
     const slots: { uri: string; index: number; segId: string }[] = []
@@ -119,10 +139,12 @@ function playerUrl(fileId: string): string {
 function livePlaylistResponse({
   fileId = FILE_ID,
   kw = "test-kw-hex",
+  kwT = [1797744414, 1797744355000],
   envHash = "env-hash-123456"
 }: {
   fileId?: string
   kw?: string
+  kwT?: unknown
   envHash?: string
 } = {}) {
   return {
@@ -142,6 +164,7 @@ function livePlaylistResponse({
           "x-client-env": envHash
         },
         kw,
+        kwT,
         envHash,
         origin: "https://storage.googleapiscdn.com",
         playlistUrl: `https://storage.googleapiscdn.com/playlist/${fileId}/playlist.m3u8?token=x`,
@@ -161,11 +184,22 @@ function closeOk() {
   }
 }
 
+function segmentHeadResponse(url: string) {
+  return {
+    status: 206,
+    url,
+    headers: {},
+    data: new ArrayBuffer(1024)
+  }
+}
+
 function capturedLog() {
-  return mocks.httpGet.mock.calls.map((call) => {
-    const request = call[0] as { playerCapture?: { action?: string } }
-    return request.playerCapture?.action
-  })
+  return mocks.httpGet.mock.calls
+    .map((call) => {
+      const request = call[0] as { playerCapture?: { action?: string } }
+      return request.playerCapture?.action
+    })
+    .filter((action): action is string => typeof action === "string")
 }
 
 beforeEach(() => {
@@ -185,6 +219,8 @@ beforeEach(() => {
   mocks.makeSegProof.mockClear()
   mocks.segKeyId.mockClear()
   mocks.unwrapSegKey.mockClear()
+  mocks.validateMediaKey.mockReset()
+  mocks.validateMediaKey.mockReturnValue(true)
   URL.createObjectURL = vi.fn(() => "blob:test-key") as never
 })
 
@@ -206,7 +242,7 @@ describe("resolvePlayerPlaylist live capture", () => {
           expect(request.playerCapture.segKeys).toEqual([
             {
               url: SEG_KEY_URI,
-              proof: "proofHalf1B64.proofHalf2",
+              proof: "2.b3token.proofHalf1B64.proofHalf2",
               env: "env-hash-123456"
             }
           ])
@@ -223,6 +259,9 @@ describe("resolvePlayerPlaylist live capture", () => {
           }
         }
         if (request.playerCapture?.action === "close") return closeOk()
+        if ((request as { url?: string }).url?.includes("/hls/")) {
+          return segmentHeadResponse((request as { url: string }).url)
+        }
         throw new Error("unexpected request")
       }
     )
@@ -254,19 +293,19 @@ describe("resolvePlayerPlaylist live capture", () => {
     })
     expect(getClientEnvHash()).toBe("env-hash-123456")
     expect(local.getItem("avs-client-env-v1")).toBe("env-hash-123456")
-    expect(mocks.store.has(`avs-playlist-v1:${FILE_ID}`)).toBe(true)
-    expect(mocks.store.has(`avs-segkey-v1:${FILE_ID}:0`)).toBe(true)
+    expect(mocks.store.has(`avs-playlist-v2:${FILE_ID}`)).toBe(true)
+    expect(mocks.store.has(`avs-segkey-v2:${FILE_ID}:0`)).toBe(true)
   })
 
   test("cached playlist and seg-key replay makes no network requests", async () => {
     const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n`
-    mocks.store.set(`avs-playlist-v1:${FILE_ID}`, {
+    mocks.store.set(`avs-playlist-v2:${FILE_ID}`, {
       kw: "test-kw-hex",
       text: decrypted,
       exp: Date.now() + 60_000,
       ts: Date.now()
     })
-    mocks.store.set(`avs-segkey-v1:${FILE_ID}:0`, {
+    mocks.store.set(`avs-segkey-v2:${FILE_ID}:0`, {
       key: keyBase64,
       exp: Date.now() + 60_000,
       ts: Date.now()
@@ -281,7 +320,7 @@ describe("resolvePlayerPlaylist live capture", () => {
   test("rotated session kw retries a fresh live capture", async () => {
     const fileId = "1123456789abcdef01234567"
     const url = playerUrl(fileId)
-    const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n`
+    const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n#EXTINF:5,\n/hls/${fileId}.ts?e=x&i=0\n`
     mocks.decryptPlaylistFromHeaders.mockReturnValue(decrypted)
     const expectedKws: (string | undefined)[] = []
     let playlistCount = 0
@@ -319,6 +358,9 @@ describe("resolvePlayerPlaylist live capture", () => {
           }
         }
         if (request.playerCapture?.action === "close") return closeOk()
+        if ((request as { url?: string }).url?.includes("/hls/")) {
+          return segmentHeadResponse((request as { url: string }).url)
+        }
         return {
           status: 403,
           url: request.playerCapture ? url : SEG_KEY_URI,
@@ -333,14 +375,14 @@ describe("resolvePlayerPlaylist live capture", () => {
     expect(expectedKws).toEqual(["kw-old", "kw-new"])
     expect(playlistCount).toBe(2)
     expect(capturedLog().at(-1)).toBe("close")
-    expect(mocks.store.has(`avs-playlist-v1:${fileId}`)).toBe(true)
-    expect(mocks.store.has(`avs-segkey-v1:${fileId}:0`)).toBe(true)
+    expect(mocks.store.has(`avs-playlist-v2:${fileId}`)).toBe(true)
+    expect(mocks.store.has(`avs-segkey-v2:${fileId}:0`)).toBe(true)
   })
 
   test("falls back to HTTP transport when live capture is unavailable", async () => {
     const fileId = "2123456789abcdef01234567"
     const url = playerUrl(fileId)
-    const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n`
+    const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n#EXTINF:5,\n/hls/${fileId}.ts?e=x&i=0\n`
     mocks.evalPv.mockReturnValue({ pv: "pv-value", sk: "sk-value" })
     mocks.extractAvsKw.mockReturnValue("kw-http")
     mocks.decryptPlaylistFromHeaders.mockReturnValue(decrypted)
@@ -393,6 +435,9 @@ describe("resolvePlayerPlaylist live capture", () => {
             data: keyBytes.buffer.slice(0)
           }
         }
+        if (request.url.includes("/hls/")) {
+          return segmentHeadResponse(request.url)
+        }
         throw new Error(`unexpected request ${request.url}`)
       }
     )
@@ -413,14 +458,14 @@ describe("resolvePlayerPlaylist live capture", () => {
       })
     )
     expect(getClientEnvHash()).toBe("env-http-1")
-    expect(mocks.store.has(`avs-playlist-v1:${fileId}`)).toBe(true)
-    expect(mocks.store.has(`avs-segkey-v1:${fileId}:0`)).toBe(true)
+    expect(mocks.store.has(`avs-playlist-v2:${fileId}`)).toBe(true)
+    expect(mocks.store.has(`avs-segkey-v2:${fileId}:0`)).toBe(true)
   })
 
   test("does not cache a playlist when seg-keys stay unresolved", async () => {
     const fileId = "3123456789abcdef01234567"
     const url = playerUrl(fileId)
-    const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n`
+    const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n#EXTINF:5,\n/hls/${fileId}.ts?e=x&i=0\n`
     mocks.decryptPlaylistFromHeaders.mockReturnValue(decrypted)
     mocks.evalPv.mockReturnValue(undefined)
     mocks.httpGet.mockImplementation(
@@ -453,29 +498,29 @@ describe("resolvePlayerPlaylist live capture", () => {
     )
 
     await expect(resolvePlayerPlaylist(url)).rejects.toThrow()
-    expect(mocks.store.has(`avs-playlist-v1:${fileId}`)).toBe(false)
-    expect(mocks.store.has(`avs-segkey-v1:${fileId}:0`)).toBe(false)
+    expect(mocks.store.has(`avs-playlist-v2:${fileId}`)).toBe(false)
+    expect(mocks.store.has(`avs-segkey-v2:${fileId}:0`)).toBe(false)
   })
 
   test("prunes expired playlist and seg-key cache entries on write", async () => {
     const fileId = "4123456789abcdef01234567"
     const url = playerUrl(fileId)
-    const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n`
+    const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n#EXTINF:5,\n/hls/${fileId}.ts?e=x&i=0\n`
     mocks.decryptPlaylistFromHeaders.mockReturnValue(decrypted)
     const expired = Date.now() - 1_000
-    mocks.store.set("avs-playlist-v1:expired1", {
+    mocks.store.set("avs-playlist-v2:expired1", {
       kw: "old",
       text: "old",
       exp: expired,
       ts: expired
     })
-    mocks.store.set("avs-playlist-v1:expired2", {
+    mocks.store.set("avs-playlist-v2:expired2", {
       kw: "old",
       text: "old",
       exp: expired,
       ts: expired
     })
-    mocks.store.set(`avs-segkey-v1:${fileId}:9`, {
+    mocks.store.set(`avs-segkey-v2:${fileId}:9`, {
       key: keyBase64,
       exp: expired,
       ts: expired
@@ -499,17 +544,67 @@ describe("resolvePlayerPlaylist live capture", () => {
           }
         }
         if (request.playerCapture?.action === "close") return closeOk()
+        if ((request as { url?: string }).url?.includes("/hls/")) {
+          return segmentHeadResponse((request as { url: string }).url)
+        }
         throw new Error("unexpected request")
       }
     )
 
     const result = await resolvePlayerPlaylist(url)
     expect(result).toContain("blob:")
-    expect(mocks.store.has("avs-playlist-v1:expired1")).toBe(false)
-    expect(mocks.store.has("avs-playlist-v1:expired2")).toBe(false)
-    expect(mocks.store.has(`avs-segkey-v1:${fileId}:9`)).toBe(false)
-    expect(mocks.store.has(`avs-playlist-v1:${fileId}`)).toBe(true)
-    expect(mocks.store.has(`avs-segkey-v1:${fileId}:0`)).toBe(true)
+    expect(mocks.store.has("avs-playlist-v2:expired1")).toBe(false)
+    expect(mocks.store.has("avs-playlist-v2:expired2")).toBe(false)
+    expect(mocks.store.has(`avs-segkey-v2:${fileId}:9`)).toBe(false)
+    expect(mocks.store.has(`avs-playlist-v2:${fileId}`)).toBe(true)
+    expect(mocks.store.has(`avs-segkey-v2:${fileId}:0`)).toBe(true)
+  })
+
+  test("rejects decoy seg-keys that fail segment validation", async () => {
+    const fileId = "6123456789abcdef01234567"
+    const url = playerUrl(fileId)
+    const decrypted = `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="${SEG_KEY_URI}"\n#EXTINF:5,\n/hls/${fileId}.ts?e=x&i=0\n`
+    mocks.decryptPlaylistFromHeaders.mockReturnValue(decrypted)
+    mocks.validateMediaKey.mockReturnValue(false)
+    mocks.evalPv.mockReturnValue(undefined)
+    mocks.httpGet.mockImplementation(
+      async (request: {
+        url?: string
+        playerCapture?: { action?: string }
+      }) => {
+        if (request.playerCapture?.action === "playlist") {
+          return livePlaylistResponse({ fileId })
+        }
+        if (request.playerCapture?.action === "segKeys") {
+          return {
+            status: 200,
+            url,
+            headers: {},
+            data: JSON.stringify({
+              ok: true,
+              segKeys: [
+                { url: SEG_KEY_URI, ok: true, status: 200, data: keyBase64 }
+              ]
+            })
+          }
+        }
+        if (request.playerCapture?.action === "close") return closeOk()
+        if (request.url?.includes("/hls/")) {
+          return segmentHeadResponse(request.url)
+        }
+        return {
+          status: 503,
+          url: request.url ?? url,
+          headers: {},
+          data: "down"
+        }
+      }
+    )
+
+    await expect(resolvePlayerPlaylist(url)).rejects.toThrow()
+    expect(mocks.validateMediaKey).toHaveBeenCalled()
+    expect(mocks.store.has(`avs-playlist-v2:${fileId}`)).toBe(false)
+    expect(mocks.store.has(`avs-segkey-v2:${fileId}:0`)).toBe(false)
   })
 
   test("deduplicates repeated seg-key URIs in one playlist", async () => {
@@ -550,6 +645,9 @@ describe("resolvePlayerPlaylist live capture", () => {
           }
         }
         if (request.playerCapture?.action === "close") return closeOk()
+        if ((request as { url?: string }).url?.includes("/hls/")) {
+          return segmentHeadResponse((request as { url: string }).url)
+        }
         throw new Error("unexpected request")
       }
     )
@@ -559,7 +657,7 @@ describe("resolvePlayerPlaylist live capture", () => {
     expect(result).not.toContain(SEG_KEY_URI)
     expect(segKeyRequests).toHaveLength(1)
     expect(segKeyRequests[0]).toHaveLength(1)
-    expect(mocks.store.has(`avs-segkey-v1:${fileId}:0`)).toBe(true)
-    expect(mocks.store.has(`avs-segkey-v1:${fileId}:1`)).toBe(false)
+    expect(mocks.store.has(`avs-segkey-v2:${fileId}:0`)).toBe(true)
+    expect(mocks.store.has(`avs-segkey-v2:${fileId}:1`)).toBe(false)
   })
 })

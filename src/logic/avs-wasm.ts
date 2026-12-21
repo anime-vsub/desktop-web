@@ -20,6 +20,7 @@ import initWasm, {
   playlist_key_slots,
   seg_key_id,
   seg_key_request_headers,
+  segment_decrypts_to_media,
   unwrap_seg_key
 } from "./avs-core-pkg/avs_core.js"
 import { AVS_SECRET_EVEN, AVS_SECRET_ODD } from "./avs-secret"
@@ -196,18 +197,63 @@ export function segKeyId(url: string): string | undefined {
 export function makeSegProof(
   kw: Uint8Array,
   segId: string,
-  nonce: Uint8Array
+  nonce: Uint8Array,
+  b3 = ""
 ): string {
-  return make_seg_proof(kw, segId, nonce)
+  return make_seg_proof(kw, segId, nonce, b3)
 }
 
 export function unwrapSegKey(
   kw: Uint8Array,
   segId: string,
   nonceB64: string,
+  b3: string,
   resp: Uint8Array
 ): Uint8Array | undefined {
-  return unwrap_seg_key(kw, segId, nonceB64, resp)
+  return unwrap_seg_key(kw, segId, nonceB64, b3, resp)
+}
+
+function toBase36(value: number): string {
+  let remaining = Math.max(0, Math.floor(value))
+  if (remaining === 0) return "0"
+  const digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+  let out = ""
+  while (remaining > 0) {
+    out = digits[remaining % 36] + out
+    remaining = Math.floor(remaining / 36)
+  }
+  return out
+}
+
+/**
+ * Derive the v2 `b3` proof token from the page's `_avsKwT` clock.
+ * Returns an empty string when the page did not expose a server
+ * epoch, selecting the legacy v1 proof format.
+ */
+export function segKeyB3(
+  serverEpoch: number | null | undefined,
+  loadMs: number | null | undefined,
+  nowMs: number = Date.now()
+): string {
+  if (serverEpoch == null || !Number.isFinite(serverEpoch)) return ""
+  const load = loadMs != null && Number.isFinite(loadMs) ? loadMs : nowMs
+  const elapsed = Math.max(0, Math.floor((nowMs - load) / 1000))
+  return toBase36(Math.max(0, Math.floor(serverEpoch) + elapsed))
+}
+
+/**
+ * Split a generated `X-Seg-Proof` into the half1 value needed to
+ * unwrap the response (`2.<b3>.<half1>.<half2>` or v1 `<half1>.<half2>`).
+ */
+export function segProofHalf1(proof: string, b3: string): string {
+  const parts = proof.split(".")
+  if (b3 && parts.length === 4 && parts[0] === "2") return parts[2] ?? ""
+  return parts[0] ?? ""
+}
+
+/** Check that a candidate key decrypts a segment head to real media. */
+export function validateMediaKey(key: Uint8Array, data: Uint8Array): boolean {
+  return segment_decrypts_to_media(key, data)
 }
 
 export function descrambleContent(content: string, etag: string): string {
@@ -220,6 +266,8 @@ export interface PlayerInfo {
   token: string | null
   avsSk: string | null
   avsKw: string | null
+  avsKwT: number | null
+  avsKwTLoadMs: number | null
   harden: boolean
   hardenShadow: boolean
 }
@@ -231,6 +279,8 @@ function emptyPlayerInfo(): PlayerInfo {
     token: null,
     avsSk: null,
     avsKw: null,
+    avsKwT: null,
+    avsKwTLoadMs: null,
     harden: false,
     hardenShadow: false
   }

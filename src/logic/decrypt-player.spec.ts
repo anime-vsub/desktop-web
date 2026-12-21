@@ -84,9 +84,9 @@ describe("evalPv (avs-core Boa+Taffy)", () => {
   })
 
   test("extracts the per-page _avsKw for seg-key proofs", () => {
-    expect(extractAvsKw('<script>window._avsKw = "94aa27674bca6f28"</script>')).toBe(
-      "94aa27674bca6f28"
-    )
+    expect(
+      extractAvsKw('<script>window._avsKw = "94aa27674bca6f28"</script>')
+    ).toBe("94aa27674bca6f28")
     expect(extractAvsKw("<script>1</script>")).toBeUndefined()
   })
 })
@@ -111,6 +111,14 @@ describe("seg-key proof helpers (avs-core)", () => {
     expect(half2).toHaveLength(16)
 
     const key = Uint8Array.from({ length: 16 }, (_, i) => 0xa0 + i)
-    expect(unwrapSegKey(kw, segId, half1 ?? "", key)).toEqual(key)
+    expect(unwrapSegKey(kw, segId, half1 ?? "", "", key)).toEqual(key)
+
+    const v2Proof = makeSegProof(kw, segId, nonce, "b3token")
+    const [version, b3, half1V2, half2V2] = v2Proof.split(".")
+    expect(version).toBe("2")
+    expect(b3).toBe("b3token")
+    expect(half1V2).toHaveLength(22)
+    expect(half2V2).toHaveLength(16)
+    expect(unwrapSegKey(kw, segId, half1V2 ?? "", "b3token", key)).toEqual(key)
   })
 })
