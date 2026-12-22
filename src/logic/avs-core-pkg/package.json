@@ -1,0 +1,16 @@
+{
+  "name": "avs-core",
+  "type": "module",
+  "description": "Shared AnimeVietsub player decryption core: pv evaluation (Boa + Taffy layout), seg-key proof/unwrap, playlist envelope and segment URL decryption. Reference semantics ported from the Kotlin implementation in ~/app (api_hidden).",
+  "version": "0.1.0",
+  "files": [
+    "avs_core_bg.wasm",
+    "avs_core.js",
+    "avs_core.d.ts"
+  ],
+  "main": "avs_core.js",
+  "types": "avs_core.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

@@ -1,0 +1,52 @@
+name: Test
+# The release branch is a built artifact tree: packaging removes the
+# avs-core source submodule, so the Wasm build step cannot run there.
+on:
+  push:
+    branches-ignore:
+      - release
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout 🛎️
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.PAT_TOKEN }}
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add wasm target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        run: cargo install wasm-pack
+
+      - name: Install wabt
+        run: |
+          curl -sL https://github.com/WebAssembly/wabt/releases/download/1.0.42/wabt-1.0.42-linux-x64.tar.gz -o /tmp/wabt.tar.gz
+          sudo tar xzf /tmp/wabt.tar.gz -C /opt
+          echo "/opt/wabt-1.0.42/bin" >> "$GITHUB_PATH"
+
+      - name: Install WasmX
+        run: cargo install --git https://github.com/sergiodagama/WasmX
+
+      - name: Build avs-core Wasm
+        env:
+          AVS_CORE_SECRET: ${{ secrets.AVS_CORE_SECRET }}
+        run: node scripts/build-avs-wasm.mjs
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 21
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Test
+        run: |
+          bun i
+          bun run test
